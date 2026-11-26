@@ -1,0 +1,529 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Radio Command - Voice Wargame</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#1d2118;color:#e9e4d0;font:14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Apple SD Gothic Neo",sans-serif}
+button{font:inherit;cursor:pointer;border:1px solid #6b7155;background:#2e3426;color:#e9e4d0;border-radius:6px;padding:6px 10px}
+button:hover{background:#3b4230}
+header{display:flex;flex-wrap:wrap;gap:14px;align-items:center;padding:8px 12px;background:#12150f;border-bottom:1px solid #3a4030}
+header h1{font-size:16px;margin:0;letter-spacing:2px;color:#d9c27a}
+.pill{background:#262b1f;border:1px solid #3d4433;border-radius:12px;padding:3px 10px;white-space:nowrap}
+#clock{font-variant-numeric:tabular-nums;font-weight:700}
+.spacer{flex:1}
+main{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:10px;padding:10px}
+#mapwrap{position:relative}
+canvas{width:100%;height:auto;display:block;border-radius:6px;border:2px solid #4b5240;background:#e8e0c4}
+aside{display:flex;flex-direction:column;gap:10px;min-height:0}
+.panel{background:#252a1e;border:1px solid #3d4433;border-radius:6px;padding:8px}
+.panel h3{margin:0 0 6px;font-size:12px;letter-spacing:1px;color:#b9b08a;text-transform:uppercase}
+#roster .u{display:grid;grid-template-columns:70px 1fr 44px;gap:6px;align-items:center;padding:3px 0;border-bottom:1px dashed #3d4433;font-size:12px}
+#roster .u:last-child{border:none}
+.bar{height:6px;background:#3d4433;border-radius:3px;overflow:hidden}
+.bar i{display:block;height:100%;background:#7fb069}
+.dead{opacity:.4;text-decoration:line-through}
+#log{height:230px;overflow-y:auto;font-size:13px}
+#log div{padding:3px 0;border-bottom:1px solid #2f3527}
+#log .t{color:#888;font-size:11px;margin-right:4px}
+#log .me{color:#9ecbff}
+footer{padding:0 10px 10px;display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center}
+#ptt{padding:14px 18px;font-weight:700;font-size:15px;background:#5a2b22;border-color:#a3543f;min-width:220px;touch-action:none;user-select:none;-webkit-user-select:none}
+#ptt.on{background:#b33b24;box-shadow:0 0 0 3px #ff9a7a55}
+#cmd{width:100%;padding:12px;font:inherit;background:#12150f;color:#e9e4d0;border:1px solid #4b5240;border-radius:6px}
+#heard{grid-column:1/-1;color:#c9c19c;font-size:13px;min-height:18px}
+#coach{font-size:13px}
+#coach .model{color:#d9c27a;font-weight:600}
+#coach .tip{color:#9fb88a}
+.overlay{position:fixed;inset:0;background:#0b0d09ee;display:flex;align-items:flex-start;justify-content:center;overflow:auto;z-index:10;padding:24px 12px}
+.overlay.hidden{display:none}
+.card{max-width:760px;background:#22271c;border:1px solid #4b5240;border-radius:10px;padding:20px 24px}
+.card h2{margin:0 0 4px;color:#d9c27a;letter-spacing:3px}
+.card h4{margin:16px 0 6px;color:#b9b08a}
+.ko{color:#a9a48a;font-size:13px}
+table.pb{border-collapse:collapse;width:100%;font-size:13px}
+table.pb td{padding:4px 6px;border-bottom:1px solid #353b2b;vertical-align:top}
+table.pb td:first-child{color:#e9d9a0;font-family:ui-monospace,Menlo,monospace}
+.modes label{display:block;padding:8px 10px;margin:6px 0;border:1px solid #3d4433;border-radius:6px;cursor:pointer}
+.modes input{margin-right:8px}
+.big{font-size:17px;padding:12px 26px;background:#4d5f2c;border-color:#7d9a46;font-weight:700}
+@media (max-width:900px){main{grid-template-columns:1fr}#log{height:200px}footer{grid-template-columns:1fr}#ptt{min-width:0}}
+</style>
+</head>
+<body>
+<header>
+  <h1>RADIO COMMAND</h1>
+  <span class="pill">Time left <span id="clock">15:00</span></span>
+  <span class="pill" id="objs">Objectives: -</span>
+  <span class="pill" id="holdp">Hold: -</span>
+  <span class="pill" id="ammo">Dog ammo: 6</span>
+  <span class="pill" id="modeLbl"></span>
+  <span class="spacer"></span>
+  <button id="voiceBtn">Voices: ON</button>
+  <button id="speedBtn">Speed 1x</button>
+  <button id="pauseBtn">Pause (P)</button>
+  <button id="helpBtn">Phrasebook</button>
+</header>
+<main>
+  <div id="mapwrap"><canvas id="map" width="960" height="720"></canvas></div>
+  <aside>
+    <div class="panel"><h3>Units (last known)</h3><div id="roster"></div></div>
+    <div id="coach" class="panel"><h3>Radio English coach</h3><div id="coachBody" class="ko">Say a command. Start with a callsign (Alpha, Bravo, Charlie, Echo, Dog), end with "Over".</div></div>
+    <div class="panel" style="flex:1"><h3>Radio log</h3><div id="log"></div></div>
+  </aside>
+</main>
+<footer>
+  <button id="ptt">HOLD TO TALK (Space)</button>
+  <input id="cmd" placeholder="Or type: Alpha, this is HQ. Move to Hill 203. Over." autocomplete="off">
+  <button id="sendBtn">Send</button>
+  <div id="heard"></div>
+</footer>
+
+<div id="briefing" class="overlay">
+ <div class="card">
+  <h2>RADIO COMMAND</h2>
+  <div class="ko">Radio General 스타일 음성 지휘 게임. 지도 위 부대를 클릭으로 못 움직여요. 무전(영어 음성)으로만 명령하고, 부대는 음성으로 보고해요.</div>
+  <h4>MISSION BRIEFING</h4>
+  <p>General, the enemy holds <b>Elm Village</b> and <b>Hill 203</b> east of the river. Take both and hold them together for 60 seconds. The river can only be crossed at <b>North Bridge</b> and <b>South Bridge</b>. You have 15 minutes. Don't let the enemy reach HQ.</p>
+  <div class="ko">목표: 강 동쪽 Elm Village와 Hill 203을 동시에 60초 지키기. 다리 두 개로만 건널 수 있음. 15분. 적이 HQ에 닿으면 패배.</div>
+  <h4>YOUR UNITS</h4>
+  <table class="pb">
+   <tr><td>Alpha, Bravo</td><td>Infantry companies. 보병 2개 중대. 마을·숲에 강함.</td></tr>
+   <tr><td>Charlie</td><td>Tanks. 빠르고 강하지만 숲 속 대전차포에 약함.</td></tr>
+   <tr><td>Echo</td><td>Recon. 가장 빠르고 멀리 봄. 싸움은 약함. 정찰 시 사격 안 함.</td></tr>
+   <tr><td>Dog</td><td>Artillery battery at HQ. 6 fire missions. 아군 근처에 쏘면 아군도 맞음.</td></tr>
+  </table>
+  <h4>DIFFICULTY (단계별로)</h4>
+  <div class="modes">
+   <label><input type="radio" name="mode" value="training" checked><b>1. Training</b> - 아군·발견한 적이 지도에 실시간으로 보임. 속도 느림. 문장 익히기용.</label>
+   <label><input type="radio" name="mode" value="standard"><b>2. Standard</b> - 아군은 실시간, 적은 무전 보고로 받은 위치만 보임.</label>
+   <label><input type="radio" name="mode" value="radio"><b>3. Radio General</b> - 아군도 마지막으로 보고한 위치만 보임. 진짜 무전 지휘. 자주 "report"를 시켜야 함.</label>
+  </div>
+  <h4>HOW TO TALK</h4>
+  <div class="ko">Space 키(또는 빨간 버튼)를 누른 채로 말하고 떼면 전송. 버튼을 짧게 탭하면 계속 듣다가 한 번 더 탭할 때 전송(폰용). 마이크가 안 되면 입력창에 쳐도 돼요. Chrome(맥)에서 가장 잘 돼요. 처음에 마이크 허용을 눌러 주세요.</div>
+  <div id="pbBrief"></div>
+  <p style="margin-top:18px"><button class="big" id="startBtn">START MISSION</button> <span id="srWarn" class="ko"></span></p>
+ </div>
+</div>
+
+<div id="help" class="overlay hidden">
+ <div class="card"><h2>PHRASEBOOK</h2><div id="pbHelp"></div>
+ <h4>STRATEGY</h4>
+ <div class="ko">1) Echo로 먼저 정찰 → 적 위치를 알고 들어가기. 2) Dog 포격 후 보병 진입 (아군이 목표 근처에 있으면 쏘지 말기). 3) 3분 30초쯤 적 전차가 북쪽에서 역습할 수 있음, North Bridge나 HQ 방어 생각하기. 4) 전력 35% 아래 부대는 스스로 HQ로 후퇴, HQ에서 회복. 5) Radio General 모드에선 "All units, report status"로 지도 갱신.</div>
+ <p><button id="closeHelp" class="big">Back to battle</button></p></div>
+</div>
+
+<div id="debrief" class="overlay hidden"><div class="card" id="debriefBody"></div></div>
+
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const W=960,H=720,CELL=120,MPP=2.5,LIMIT=15*60;
+const cv=$('map'),ctx=cv.getContext('2d');
+let MODE='training',SPEED=1,paused=true,started=false,over=false,T=0,voiceOn=true,HOLD=0,overrunT=0,bothAnnounced=false;
+const stats={cmds:0,understood:0,proper:0,lost:0,killed:0,phrases:[]};
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+function rng(seed){return()=>{seed=(seed*16807)%2147483647;return(seed-1)/2147483646}}
+const R=rng(4242);
+
+/* ---------- terrain ---------- */
+function riverX(y){return 490+25*Math.sin(y/90)}
+const BR=[{name:'North Bridge',y:170},{name:'South Bridge',y:560}];BR.forEach(b=>b.x=riverX(b.y));
+const sideOf=(x,y)=>x<riverX(y)?-1:1;
+const LOC={
+ hq:{name:'HQ',x:80,y:360},cross:{name:'the Crossroads',x:300,y:360},pine:{name:'Pine Woods',x:240,y:170},
+ quarry:{name:'the Quarry',x:260,y:600},nb:{name:'North Bridge',x:BR[0].x,y:BR[0].y},sb:{name:'South Bridge',x:BR[1].x,y:BR[1].y},
+ oak:{name:'Oak Woods',x:660,y:150},village:{name:'Elm Village',x:770,y:320},farm:{name:'Mill Farm',x:640,y:470},hill:{name:'Hill 203',x:830,y:575}};
+const LOC_RE=[['nb',/\bnorth(ern)? bridge\b/],['sb',/\bsouth(ern)? bridge\b/],['pine',/\bpine\b/],['quarry',/\bquarr(y|ies)\b/],
+ ['cross',/\bcross ?roads?\b|\bjunction\b|\bintersection\b/],['hq',/\b(hq|h q|headquarters|base|home|command post)\b/],
+ ['village',/\bvillages?\b|\belm\b|\btown\b/],['farm',/\bfarm\b|\bmill\b/],['hill',/\b(hill|hills|hell|heel)\b|\b203\b/],['oak',/\boak\b|\bwoods?\b|\bforest\b/]];
+function inEl(x,y,cx,cy,rx,ry){const dx=(x-cx)/rx,dy=(y-cy)/ry;return dx*dx+dy*dy<=1}
+function terrain(x,y){
+ if(inEl(x,y,770,320,75,60))return'village';
+ if(inEl(x,y,660,150,95,65)||inEl(x,y,240,170,85,60))return'woods';
+ if(inEl(x,y,830,575,85,70))return'hill';
+ return'open'}
+const COVER={village:.5,woods:.6,hill:.7,open:1},SLOW={village:.85,woods:.65,hill:.75,open:1};
+const TREES=[],HOUSES=[];
+function addWoods(cx,cy,rx,ry,n){for(let i=0;i<n;i++){const a=R()*6.283,r=Math.sqrt(R());TREES.push({x:cx+Math.cos(a)*r*rx,y:cy+Math.sin(a)*r*ry,s:6+R()*6})}}
+addWoods(660,150,92,62,75);addWoods(240,170,82,57,60);
+for(let i=0;i<18;i++)HOUSES.push({x:770+(R()-.5)*120,y:320+(R()-.5)*90,w:10+R()*10,h:8+R()*8});
+const ROADS=[[[80,360],[300,360],[BR[0].x,170],[660,200],[770,320]],[[300,360],[BR[1].x,560],[640,470],[770,320]],[[640,470],[830,575]],[[770,320],[950,320]],[[300,360],[240,170]],[[300,360],[260,600]]];
+function gridOf(x,y){return'ABCDEFGH'[clamp(Math.floor(x/CELL),0,7)]+(clamp(Math.floor(y/CELL),0,5)+1)}
+function dir8(dx,dy){const a=(Math.atan2(-dy,dx)*180/Math.PI+360)%360;return['east','northeast','north','northwest','west','southwest','south','southeast'][Math.round(a/45)%8]}
+function posDesc(x,y){let best=null,bd=1e9;for(const k in LOC){const l=LOC[k],d=Math.hypot(l.x-x,l.y-y);if(d<bd){bd=d;best=l}}
+ const g=gridOf(x,y);if(bd<55)return`at ${best.name}, grid ${g}`;
+ const m=Math.max(50,Math.round(bd*MPP/50)*50);return`${m} meters ${dir8(x-best.x,y-best.y)} of ${best.name}, grid ${g}`}
+function route(x0,y0,x1,y1){
+ x1=clamp(x1,12,W-12);y1=clamp(y1,12,H-12);
+ const nearBridge=(x,y)=>BR.some(b=>Math.hypot(b.x-x,b.y-y)<28);
+ const rx=riverX(y1);if(Math.abs(x1-rx)<20&&!nearBridge(x1,y1))x1=rx+(x0<riverX(y0)?-24:24);
+ const s0=sideOf(x0,y0),s1=sideOf(x1,y1);
+ if(s0===s1||nearBridge(x0,y0))return[{x:x1,y:y1}];
+ if(nearBridge(x1,y1)){const b=BR.reduce((a,c)=>Math.hypot(c.x-x1,c.y-y1)<Math.hypot(a.x-x1,a.y-y1)?c:a);return[{x:b.x+30*s0,y:b.y},{x:x1,y:y1}]}
+ let best=null,bc=1e9;for(const b of BR){const c=Math.hypot(b.x-x0,b.y-y0)+Math.hypot(b.x-x1,b.y-y1);if(c<bc){bc=c;best=b}}
+ return[{x:best.x+30*s0,y:best.y},{x:best.x+30*s1,y:best.y},{x:x1,y:y1}]}
+
+/* ---------- units ---------- */
+const TYPES={
+ inf:{speed:8,range:95,sight:160,fp:1.0,label:'infantry'},
+ arm:{speed:13,range:115,sight:140,fp:1.8,armor:true,vsArmor:1,label:'tanks'},
+ rec:{speed:18,range:60,sight:240,fp:.4,stealth:.6,label:'recon'},
+ art:{speed:0,range:0,sight:80,fp:0,label:'artillery'},
+ einf:{speed:7,range:95,sight:160,fp:1.0,label:'infantry'},
+ mg:{speed:0,range:120,sight:170,fp:1.4,vsArmor:.3,label:'machine gun nest'},
+ at:{speed:0,range:130,sight:165,fp:.8,vsArmor:2.5,label:'anti-tank gun'},
+ earm:{speed:11,range:115,sight:150,fp:1.8,armor:true,vsArmor:1,label:'tanks'}};
+function mk(o){const t=TYPES[o.type];return Object.assign({hp:100,alive:true,active:true,state:'idle',path:[],goal:null,goalName:'',firedT:-99,hitT:-99,suppressT:-99,clearT:0,broken:false,th60:false,contactCD:-99,lastFireRep:-99,stealth:1},t,o)}
+const F=[
+ mk({id:'alpha',call:'Alpha',name:'Alpha Company',type:'inf',x:115,y:300,spk:{vi:1,pitch:1,rate:1.08,color:'#9fd3ff'}}),
+ mk({id:'bravo',call:'Bravo',name:'Bravo Company',type:'inf',x:115,y:420,spk:{vi:2,pitch:.8,rate:1.05,color:'#b6f0a0'}}),
+ mk({id:'charlie',call:'Charlie',name:'Charlie Tanks',type:'arm',x:150,y:360,spk:{vi:3,pitch:.7,rate:1.02,color:'#f0c27a'}}),
+ mk({id:'echo',call:'Echo',name:'Echo Recon',type:'rec',x:150,y:250,spk:{vi:4,pitch:1.25,rate:1.15,color:'#e6a8ff'}}),
+ mk({id:'dog',call:'Dog',name:'Dog Battery',type:'art',x:90,y:480,spk:{vi:5,pitch:.9,rate:1.0,color:'#ff9f8a'}})];
+F.forEach(u=>{u.side='F';u.known={x:u.x,y:u.y,t:0,hp:100,state:'idle'};u.lastMsg='Awaiting orders.'});
+const OP={call:'HQ',spk:{vi:0,pitch:1.1,rate:1.08,color:'#ffd27a'}};
+const E=[
+ mk({id:'e1',type:'einf',x:775,y:315,ai:'defend'}),
+ mk({id:'e2',type:'mg',x:835,y:565,ai:'defend'}),
+ mk({id:'e3',type:'at',x:665,y:160,ai:'defend'}),
+ mk({id:'e4',type:'earm',x:905,y:110,ai:'reserve'}),
+ mk({id:'e5',type:'einf',x:640,y:470,ai:'patrol',wps:[{x:640,y:470},{x:560,y:555},{x:700,y:520}],wp:0}),
+ mk({id:'e6',type:'einf',x:955,y:330,ai:'reinforce',active:false}),
+ mk({id:'e7',type:'einf',x:755,y:338,ai:'defend'}),
+ mk({id:'e8',type:'einf',x:812,y:592,ai:'defend'})];
+E.forEach(e=>{e.side='E';e.home={x:e.x,y:e.y};e.known=null;e.reportedT=-99;e.seen=false});
+const byId=id=>F.find(u=>u.id===id);
+const HQ={x:80,y:360,sight:170};
+const OBJ=[{id:'village',...LOC.village},{id:'hill',...LOC.hill}];
+const ART={ammo:6,missions:[]};
+const FX={craters:[],flashes:[]};
+const TIMERS=[];
+function later(s,fn){TIMERS.push({t:T+s,fn})}
+
+/* ---------- audio ---------- */
+let AC=null,noiseBuf=null,hiss=null;
+function initAudio(){try{AC=new(window.AudioContext||window.webkitAudioContext)();const n=AC.sampleRate*2;noiseBuf=AC.createBuffer(1,n,AC.sampleRate);const d=noiseBuf.getChannelData(0);for(let i=0;i<n;i++)d[i]=Math.random()*2-1}catch(e){AC=null}}
+function noise(dur,gain,freq,q,type){if(!AC)return;const s=AC.createBufferSource();s.buffer=noiseBuf;const f=AC.createBiquadFilter();f.type=type||'bandpass';f.frequency.value=freq;f.Q.value=q;const g=AC.createGain();g.gain.setValueAtTime(gain,AC.currentTime);g.gain.exponentialRampToValueAtTime(.0001,AC.currentTime+dur);s.connect(f).connect(g).connect(AC.destination);s.start();s.stop(AC.currentTime+dur+.05)}
+function beep(fr,dur,gain){if(!AC)return;const o=AC.createOscillator(),g=AC.createGain();o.frequency.value=fr;g.gain.value=gain;o.connect(g).connect(AC.destination);o.start();o.stop(AC.currentTime+dur)}
+const squelch=()=>noise(.18,.22,1800,.8);
+function hissOn(){if(!AC||hiss)return;const s=AC.createBufferSource();s.buffer=noiseBuf;s.loop=true;const f=AC.createBiquadFilter();f.type='bandpass';f.frequency.value=2600;f.Q.value=.5;const g=AC.createGain();g.gain.value=.02;s.connect(f).connect(g).connect(AC.destination);s.start();hiss=s}
+function hissOff(){if(hiss){try{hiss.stop()}catch(e){}hiss=null}}
+const boom=()=>noise(1.1,.5,140,.7,'lowpass');
+
+/* ---------- voices / radio queue ---------- */
+let VOICES=[];
+const NOVELTY=/albert|bad news|bahh|bells|boing|bubbles|cellos|good news|jester|organ|superstar|trinoids|whisper|wobble|zarvox|fred|junior|ralph|kathy|princess|deranged|hysterical/i;
+const PREF=['Google UK English Male','Google US English','Daniel','Samantha','Alex','Karen','Moira','Rishi','Tessa','Google UK English Female','Aaron','Arthur','Nicky','Evan'];
+function loadVoices(){if(!('speechSynthesis'in window))return;let v=speechSynthesis.getVoices().filter(v=>/^en/i.test(v.lang)&&!NOVELTY.test(v.name));
+ v.sort((a,b)=>{const ia=PREF.findIndex(p=>a.name.startsWith(p)),ib=PREF.findIndex(p=>b.name.startsWith(p));return(ia<0?99:ia)-(ib<0?99:ib)});VOICES=v}
+if('speechSynthesis'in window){loadVoices();speechSynthesis.onvoiceschanged=loadVoices}
+const radio={q:[],speaking:false,hold:false};
+function logLine(who,text,color,cls){const d=document.createElement('div');const mm=Math.floor(T/60),ss=String(Math.floor(T%60)).padStart(2,'0');
+ d.innerHTML=`<span class="t">${mm}:${ss}</span><b style="color:${color}">${who}:</b> `;d.appendChild(document.createTextNode(text));if(cls)d.className=cls;
+ const L=$('log');L.appendChild(d);while(L.children.length>120)L.removeChild(L.firstChild);L.scrollTop=L.scrollHeight}
+function say(src,text){logLine(src.call,text,src.spk.color);if(!voiceOn||!('speechSynthesis'in window))return;radio.q.push({src,text});if(radio.q.length>6)radio.q.shift();pump()}
+function sayOp(text){say(OP,text)}
+function pump(){if(radio.speaking||radio.hold||!radio.q.length||over&&!radio.q.length)return;const m=radio.q.shift();radio.speaking=true;squelch();
+ const u=new SpeechSynthesisUtterance(m.text.replace(/\bHQ\b/g,'H.Q.'));const v=VOICES.length?VOICES[m.src.spk.vi%VOICES.length]:null;if(v){u.voice=v;u.lang=v.lang}else u.lang='en-US';
+ u.pitch=m.src.spk.pitch;u.rate=m.src.spk.rate*(MODE==='training'?.95:1);
+ let done=false;const fin=()=>{if(done)return;done=true;hissOff();squelch();radio.speaking=false;setTimeout(pump,300)};
+ u.onend=fin;u.onerror=fin;setTimeout(fin,m.text.length*95+4000);
+ setTimeout(()=>{if(done)return;hissOn();speechSynthesis.speak(u)},170)}
+function report(u,text){u.known={x:u.x,y:u.y,t:T,hp:u.hp,state:u.state};u.lastMsg=text;say(u,text)}
+
+/* ---------- parser ---------- */
+const NUMW={zero:'0',oh:'0',one:'1',two:'2',three:'3',four:'4',five:'5',six:'6',seven:'7',eight:'8',nine:'9',niner:'9'};
+function norm(s){s=' '+s.toLowerCase().replace(/[.,!?;:"]/g,' ').replace(/-/g,' ')+' ';
+ s=s.replace(/\b(zero|oh|one|two|three|four|five|six|seven|eight|nine|niner)\b/g,m=>NUMW[m]);
+ s=s.replace(/\b(\d) hundred(?: and)? (\d{1,2})\b/g,(m,a,b)=>String(+a*100+ +b)).replace(/\b(\d) hundred\b/g,(m,a)=>a+'00').replace(/\b(\d+) thousand\b/g,(m,a)=>a+'000');
+ s=s.replace(/\b\d(?: \d\b)+/g,m=>m.replace(/ /g,''));
+ return s.replace(/\s+/g,' ')}
+const CALL=[['alpha',/\b(alpha|alfa|alphas|able)\b/],['bravo',/\b(bravo|brava|bravos|baker)\b/],['charlie',/\b(charlie|charley|charly)\b|^ ?(the )?(tanks?|armou?r)\b/],['dog',/\b(dog|dogs|doug|battery|artillery|arty)\b/],['echo',/\b(echo|eco|ecco|recon|scouts?)\b/]];
+const ACT=[['cease',/\b(cease ?fire|check fire|stop firing|hold fire)\b/],['retreat',/\b(retreat|fall ?back|withdraw|pull (back|out)|come back|return)\b/],
+ ['hold',/\btake cover\b|\bdig in\b|\bstand fast\b/],['fire',/\b(fire mission|fire on|fire at|shell|bombard|barrage|strike|open fire|fire)\b/],
+ ['attack',/\b(attack|assault|engage|capture|take|seize|clear|storm|charge|destroy|secure|hit)\b/],['scout',/\b(scout|reconnoit(er|re)|observe|check out|investigate|patrol|look at|spot)\b/],
+ ['move',/\b(move|go|advance|proceed|head|push|relocate|redeploy|get to|drive|travel|march|reposition|defend|guard|cover)\b/],['hold',/\b(hold|halt|stop|stay|wait|freeze|stand by)\b/],
+ ['report',/\b(report|status|sitrep|situation|where are you|your position|what do you see|what can you see|how are you|condition|location)\b/]];
+function parse(raw){
+ let s=norm(raw);const proc={thisIs:/\bthis is (hq|h q|headquarters|command|base|general|actual|6)\b/.test(s),over:/\bover\b/.test(s)};
+ s=s.replace(/\bthis is (hq|h q|headquarters|command|base|general|actual|6)\b/g,' ').replace(/\bover\b/g,' ');
+ let grid=null;
+ s=s.replace(/\bgrid(?: square| reference)? (alpha|alfa|bravo|charlie|delta|echo|foxtrot|golf|hotel|[a-h]) ?([1-6])\b/,(m,l,n)=>{grid={col:'abcdefgh'.indexOf(l[0]),row:+n-1};return' '});
+ if(!grid)s=s.replace(/\b([a-h])([1-6])\b/,(m,l,n)=>{grid={col:'abcdefgh'.indexOf(l),row:+n-1};return' '});
+ let units=[];if(/\b(all (units|stations|companies|elements|forces)|everyone|everybody)\b/.test(s))units=['alpha','bravo','charlie','echo'];
+ for(const[id,re]of CALL)if(re.test(s)&&!units.includes(id))units.push(id);
+ let loc=null,locName='',anyBridge=false;
+ if(grid){loc={x:grid.col*CELL+CELL/2,y:grid.row*CELL+CELL/2};locName='grid '+'ABCDEFGH'[grid.col]+(grid.row+1)}
+ else{for(const[id,re]of LOC_RE)if(re.test(s)){loc=LOC[id];locName=LOC[id].name;break}if(!loc&&/\bbridges?\b/.test(s))anyBridge=true}
+ let rel=null;const om=s.match(/\b(\d+) ?(meters|metres|meter|metre|m|yards|clicks?|klicks?|k)? (north|south|east|west)(?: ?(east|west))?\b/);
+ const dirv={north:[0,-1],south:[0,1],east:[1,0],west:[-1,0]};
+ const mkRel=(m,d1,d2)=>{let dx=dirv[d1][0],dy=dirv[d1][1];if(d2){dx+=dirv[d2][0];dy+=dirv[d2][1];const n=Math.hypot(dx,dy);dx/=n;dy/=n}return{dx:dx*m/MPP,dy:dy*m/MPP,txt:`${m} meters ${d1}${d2||''}`}};
+ if(om){let m=+om[1];if(/^(click|klick|k)/.test(om[2]||''))m*=1000;if(om[2]==='yards')m=Math.round(m*.9);if(!loc||/\bof\b/.test(s.slice(s.indexOf(om[0]))))rel=mkRel(m,om[3],om[4])}
+ else if(!loc&&!anyBridge){const dm=s.match(/\b(north|south|east|west)(?: ?(east|west))?(ward|wards)?\b/);if(dm)rel=mkRel(300,dm[1],dm[2])}
+ let action=null;for(const[a,re]of ACT)if(re.test(s)){action=a;break}
+ if(action==='report'&&(loc||rel)&&!/\b(report|status|sitrep)\b/.test(s))action=null;
+ if(!action&&(loc||rel||anyBridge))action='move';
+ return{units,action,loc,locName,rel,anyBridge,proc,s}}
+
+/* ---------- commands ---------- */
+const VERB={move:'Move to',attack:'Attack',scout:'Scout',retreat:'Fall back to',fire:'Fire mission,'};
+function coach(p,raw){
+ const who=p.units.length?p.units.map(id=>byId(id).call).join(' and '):'Alpha';
+ const tgt=p.locName||(p.rel?p.rel.txt:'')||(p.anyBridge?'the bridge':'');
+ let phrase;switch(p.action){case'hold':phrase='Hold your position';break;case'report':phrase='Send me a sitrep';break;case'cease':phrase='Cease fire';break;
+  case'retreat':phrase='Fall back to '+(tgt||'HQ');break;case null:phrase='(what should they do?)';break;
+  default:phrase=(p.action==='fire'?'Fire mission, ':VERB[p.action]+' ')+(tgt||'(location?)')}
+ const allNames=p.units.length===4?'All units':who;
+ const model=`${allNames}, this is HQ. ${phrase}. Over.`;
+ const tips=[];if(!p.units.length)tips.push('콜사인으로 시작하세요: "Alpha, ..."');if(!p.proc.thisIs)tips.push('"this is HQ"를 넣으면 무전 절차 점수');if(!p.proc.over)tips.push('끝에 "Over" (내 말 끝, 답 달라는 뜻)');
+ if(!p.action)tips.push('동사가 안 들렸어요: move / attack / scout / hold / fall back / report');
+ if(p.units.length&&p.action)stats.understood++;if(p.proc.thisIs&&p.proc.over)stats.proper++;
+ stats.phrases.push(raw);
+ const understood=p.units.length?`${who.toUpperCase()} → ${(p.action||'?').toUpperCase()} ${tgt}`:'(no callsign heard)';
+ $('coachBody').innerHTML=`<div>You said: <i></i></div><div>Understood: <b>${understood}</b></div><div class="model">Radio style: "${model}"</div>`+(tips.length?`<div class="tip">${tips.join(' · ')}</div>`:'<div class="tip">Perfect radio procedure.</div>');
+ $('coachBody').querySelector('i').textContent=raw}
+function handleCommand(raw){
+ raw=(raw||'').trim();if(!raw||!started||over)return;
+ const p=parse(raw);logLine('YOU',raw,'#9ecbff','me');stats.cmds++;coach(p,raw);
+ if(!p.units.length){later(1.2,()=>sayOp('Station calling, say again your callsign, over.'));return}
+ p.units.forEach((id,i)=>later(1+i*.4+Math.random()*.8,()=>execute(byId(id),p)))}
+const ACK=['Roger','Copy','Wilco','Understood'];const ack=()=>ACK[Math.floor(Math.random()*ACK.length)];
+function seeText(u){const v=E.filter(e=>e.alive&&e.active&&canSee(u,e));v.forEach(e=>{e.reportedT=T;e.known={x:e.x,y:e.y,t:T}});
+ if(!v.length)return' No enemy in sight.';return' I see '+v.slice(0,3).map(e=>`enemy ${e.label} ${posDesc(e.x,e.y)}`).join(', and ')+'.'}
+function statusText(u){const act={idle:'standing by',hold:'holding position',move:`moving to ${u.goalName}`,attack:`attacking ${u.goalName}`,scout:`scouting ${u.goalName}`,retreat:`falling back to ${u.goalName}`}[u.state];
+ return`${u.call} here. We are ${posDesc(u.x,u.y)}, ${act}. Strength about ${Math.max(10,Math.round(u.hp/10)*10)} percent.${T-u.firedT<3?' We are engaging the enemy.':''}`}
+function execute(u,p){
+ if(!u.alive){squelch();later(3,()=>sayOp(`No response from ${u.call}, sir.`));return}
+ const A=p.action;let tgt=null,tName=p.locName;
+ if(p.loc){tgt={x:p.loc.x,y:p.loc.y};if(p.rel){tgt.x+=p.rel.dx;tgt.y+=p.rel.dy;tName=`${p.rel.txt} of ${p.locName}`}}
+ else if(p.anyBridge){const b=BR.reduce((a,c)=>dist(c,u)<dist(a,u)?c:a);tgt={x:b.x,y:b.y};tName=b.name}
+ else if(p.rel){tgt={x:u.x+p.rel.dx,y:u.y+p.rel.dy};tName=`a point ${p.rel.txt}`}
+ if(u.type==='art'){
+  if(A==='cease'){ART.missions=[];report(u,'Dog here. Check fire, roger. Guns silent.');return}
+  if(A==='report'){report(u,`Dog here. ${ART.ammo} fire missions left. ${ART.missions.length?'Mission in progress.':'Guns ready.'}`);return}
+  if(tgt&&(A==='fire'||A==='attack'||A==='move'||A==='scout')){
+   if(ART.ammo<=0){report(u,'Dog here. Negative, we are out of ammunition.');return}
+   if(dist(u,tgt)>950){report(u,'Dog here. Negative, target out of range.');return}
+   ART.ammo--;report(u,`Dog here. Fire mission, ${tName}. Wilco.`);const m={x:tgt.x,y:tgt.y,name:tName,shells:8,next:T+12};ART.missions.push(m);
+   later(5,()=>{if(ART.missions.includes(m))say(u,'Shot, over.')});later(11,()=>{if(ART.missions.includes(m))say(u,'Splash, over.')});return}
+  if(A==='fire'||A==='attack'){report(u,'Dog here. Say again target location, over.');return}
+  report(u,'Dog here. Negative, the battery is emplaced. Give me a target for a fire mission.');return}
+ switch(A){
+  case'report':report(u,statusText(u)+(u.type==='rec'||/\bsee\b/.test(p.s)?seeText(u):''));return;
+  case'hold':case'cease':u.path=[];u.state='hold';report(u,`${u.call} here. ${ack()}, holding position ${posDesc(u.x,u.y)}.`);return;
+  case'retreat':{const d=tgt||LOC.hq;u.state='retreat';u.goal=d;u.goalName=tName||'HQ';u.path=route(u.x,u.y,d.x,d.y);report(u,`${u.call} here. ${ack()}, falling back to ${u.goalName}.`);return}
+  case'fire':if(!tgt){u.state='hold';u.path=[];report(u,`${u.call} here. ${ack()}, weapons free.`);return}
+  // fallthrough to attack with target
+  case'attack':case'move':case'scout':{
+   if(!tgt){report(u,`${u.call} here. Say again, where to? Over.`);return}
+   const a=A==='fire'?'attack':A;
+   if(u.broken&&a!=='move'){report(u,`${u.call} here. Negative, HQ. We've taken too many casualties. We need to reorganize at HQ first.`);return}
+   const scoutA=a==='scout'&&u.type!=='rec'?'move':a;
+   u.state=scoutA;u.goal=tgt;u.goalName=tName;u.clearT=0;u.path=route(u.x,u.y,tgt.x,tgt.y);
+   const verb={move:'moving to',attack:'attacking',scout:'scouting'}[scoutA];
+   report(u,`${u.call} here. ${ack()}, ${verb} ${tName}.`);return}
+  default:report(u,`${u.call} here, send your traffic, over.`)}}
+
+/* ---------- simulation ---------- */
+function canSee(a,b){let r=a.sight;if(COVER[terrain(b.x,b.y)]<1)r*=.65;r*=b.stealth||1;if(T-b.firedT<2)r*=1.6;return Math.hypot(a.x-b.x,a.y-b.y)<=r}
+function step(u,dt){if(!u.path.length)return true;const p=u.path[0],dx=p.x-u.x,dy=p.y-u.y,d=Math.hypot(dx,dy),sp=u.speed*SLOW[terrain(u.x,u.y)]*dt;
+ if(d<=sp){u.x=p.x;u.y=p.y;u.path.shift();return!u.path.length}u.x+=dx/d*sp;u.y+=dy/d*sp;return false}
+function rangeOf(a){return a.range*(terrain(a.x,a.y)==='hill'?1.2:1)}
+function fireAt(a,list,dt){let best=null,bd=1e9;const rg=rangeOf(a);
+ for(const b of list){if(!b.alive)continue;const d=dist(a,b);if(d<=rg&&d<bd&&canSee(a,b)){best=b;bd=d}}
+ if(!best)return;const supp=T-a.suppressT<6?.4:1,mod=best.armor?(a.vsArmor??.35):1;
+ best.hp-=3*a.fp*mod*supp*(.5+.5*Math.max(a.hp,0)/100)*COVER[terrain(best.x,best.y)]*(.6+.8*Math.random())*dt;
+ best.hitT=T;best.lastShooter=a;a.firedT=T}
+function contactMsg(u,e){e.reportedT=T;e.known={x:e.x,y:e.y,t:T};return`Contact! Enemy ${e.label}, ${posDesc(e.x,e.y)}.`}
+function friendlyAI(u,dt){
+ if(u.type==='art')return;
+ const vis=E.filter(e=>e.alive&&e.active&&canSee(u,e));
+ const atHQ=dist(u,LOC.hq)<75;
+ if(atHQ&&u.state!=='move'&&u.state!=='attack'&&T-u.hitT>5&&u.hp<85){u.hp=Math.min(85,u.hp+.8*dt);if(u.broken&&u.hp>=70){u.broken=false;u.th60=false;report(u,`${u.call} here. We've reorganized at HQ. Ready for orders, over.`)}}
+ let handled=false;
+ switch(u.state){
+  case'move':{const c=vis.find(e=>dist(u,e)<=rangeOf(u)*1.15);
+   if(c||T-u.hitT<.3){u.state='hold';u.path=[];handled=true;report(u,`${u.call} here. `+(c?contactMsg(u,c)+' We have halted and are engaging, over.':`We're taking fire! Halted ${posDesc(u.x,u.y)}, over.`));break}
+   if(step(u,dt)){u.state='hold';report(u,`${u.call} here. In position at ${u.goalName}, over.`)}break}
+  case'scout':if(step(u,dt)){u.state='hold';handled=true;report(u,`${u.call} here. In position at ${u.goalName}.`+seeText(u))}break;
+  case'retreat':if(step(u,dt)){u.state='hold';report(u,`${u.call} here. We've reached ${u.goalName}.`)}break;
+  case'attack':{const inR=vis.some(e=>dist(u,e)<=rangeOf(u));if(inR){u.clearT=0;break}
+   if(u.path.length){step(u,dt);break}
+   const near=E.filter(e=>e.alive&&e.active&&!e.retreating&&dist(e,u.goal)<130).sort((a,b)=>dist(u,a)-dist(u,b));
+   if(near.length){if(dist(u,near[0])>rangeOf(u)*.8)u.path=route(u.x,u.y,near[0].x,near[0].y);u.clearT=0}
+   else{u.clearT+=dt;if(u.clearT>4){u.state='hold';report(u,`${u.call} here. ${u.goalName} is secure. Holding, over.`)}}break}}
+ if(!handled&&T-u.contactCD>3){const e=vis.find(e=>T-e.reportedT>40||(e.known&&dist(e,e.known)>80)||!e.known);if(e){u.contactCD=T;report(u,`${u.call} here. `+contactMsg(u,e))}}
+ if(T-u.hitT<.3&&T-u.lastFireRep>40&&u.state!=='retreat'){u.lastFireRep=T;if(!vis.length)report(u,`${u.call} here. Taking fire from an unknown position, ${posDesc(u.x,u.y)}!`)}
+ if(!u.th60&&u.hp<60){u.th60=true;report(u,`${u.call} here. We're taking casualties. Strength about 60 percent.`)}
+ if(!u.broken&&u.hp<35){u.broken=true;u.state='retreat';u.goal=LOC.hq;u.goalName='HQ';u.path=route(u.x,u.y,LOC.hq.x,LOC.hq.y);report(u,`${u.call} here! Heavy casualties! We can't hold. Falling back to HQ!`)}}
+function enemyAI(e,dt){
+ if(e.ai==='reserve'){if(T>=210){e.ai='counter';e.path=route(e.x,e.y,LOC.cross.x,LOC.cross.y).concat([{x:LOC.hq.x+20,y:LOC.hq.y}])}return}
+ if(!e.retreating&&e.hp<25&&e.speed>0){e.retreating=true;e.path=[{x:W-12,y:e.y}]}
+ if(e.retreating){step(e,dt);if(!e.path.length){e.active=false;e.gone=true}return}
+ const engaged=T-e.firedT<1.5;if(engaged)return;
+ if(e.ai==='patrol'){if(!e.path.length){e.wp=(e.wp+1)%e.wps.length;e.path=route(e.x,e.y,e.wps[e.wp].x,e.wps[e.wp].y)}step(e,dt)}
+ else if(e.ai==='counter'||e.ai==='reinforce')step(e,dt);
+ else if(e.ai==='defend'&&e.speed>0&&dist(e,e.home)>12){if(!e.path.length)e.path=route(e.x,e.y,e.home.x,e.home.y);step(e,dt)}}
+function impact(m){const a=Math.random()*6.283,r=Math.sqrt(Math.random())*55,x=m.x+Math.cos(a)*r,y=m.y+Math.sin(a)*r;
+ FX.craters.push({x,y,t:T});FX.flashes.push({x,y,t:T});boom();
+ for(const u of F.concat(E)){if(!u.alive||!u.active)continue;const d=Math.hypot(u.x-x,u.y-y);if(d<40){u.hp-=24*(COVER[terrain(u.x,u.y)]<1?.6:1)*(u.armor?.4:1)*(1-d/55);u.suppressT=T;u.hitT=T;u.lastShooter=byId('dog');
+  if(u.side==='F'&&T-(u.ffT||-99)>15){u.ffT=T;report(u,`${u.call} here! Cease fire! Cease fire! Friendly artillery is hitting us!`)}}}}
+function killF(u){u.alive=false;stats.lost++;if(Math.random()<.6)say(u,`${u.call}... we're being overrun...`);later(MODE==='training'?3:14,()=>sayOp(`Sir, we've lost contact with ${u.name}.`))}
+function killE(e){e.alive=false;stats.killed++;const w=F.find(u=>u.alive&&u.type!=='art'&&dist(u,e)<u.sight);
+ if(w){e.known={x:e.x,y:e.y,t:T,dead:true};later(1.5,()=>{if(w.alive)report(w,`${w.call} here. Enemy ${e.label} destroyed!`)})}}
+function objStatus(o){const f=F.some(u=>u.alive&&u.type!=='art'&&dist(u,o)<75),e=E.some(x=>x.alive&&x.active&&!x.retreating&&dist(x,o)<110);return f&&!e?'ours':f&&e?'contested':e?'enemy':'empty'}
+function tick(dt){
+ T+=dt;TIMERS.sort((a,b)=>a.t-b.t);while(TIMERS.length&&TIMERS[0].t<=T)TIMERS.shift().fn();
+ if(T>=330&&!E[5].active&&!E[5].spawned){const e=E[5];e.spawned=true;e.active=true;e.path=route(e.x,e.y,LOC.village.x+20,LOC.village.y)}
+ for(const e of E)if(e.alive&&e.active)enemyAI(e,dt);
+ for(const u of F)if(u.alive)friendlyAI(u,dt);
+ const fl=F.filter(u=>u.alive),el=E.filter(e=>e.alive&&e.active);
+ for(const u of fl)if(u.fp>0&&!['retreat','scout','move'].includes(u.state))fireAt(u,el,dt);
+ for(const e of el)if(e.fp>0&&!e.retreating)fireAt(e,fl,dt);
+ for(const u of fl)if(u.hp<=0)killF(u);for(const e of el)if(e.hp<=0)killE(e);
+ for(const m of ART.missions)while(m.shells>0&&T>=m.next){impact(m);m.shells--;m.next+=1}
+ ART.missions=ART.missions.filter(m=>m.shells>0);
+ for(const e of E){e.seen=e.alive&&e.active&&(F.some(u=>u.alive&&canSee(u,e))||canSee(HQ,e));
+  if(e.alive&&e.active&&canSee(HQ,e)&&T-e.reportedT>30){e.reportedT=T;e.known={x:e.x,y:e.y,t:T};sayOp(`Sir! Enemy ${e.label} spotted ${posDesc(e.x,e.y)}!`)}}
+ const st=OBJ.map(objStatus);
+ if(st.every(s=>s==='ours')){if(!bothAnnounced){bothAnnounced=true;sayOp('Sir, both objectives are ours. Hold them for 60 seconds!')}HOLD+=dt;if(HOLD>=60)return end(true,'Both objectives held.')}
+ else{if(bothAnnounced&&HOLD>0)sayOp('Sir, we have lost control of an objective!');HOLD=0;bothAnnounced=false}
+ const nearHQ=E.some(e=>e.alive&&e.active&&dist(e,LOC.hq)<60),defHQ=F.some(u=>u.alive&&u.type!=='art'&&dist(u,LOC.hq)<110);
+ overrunT=nearHQ&&!defHQ?overrunT+dt:0;if(overrunT>10)return end(false,'HQ was overrun.');
+ if(!F.some(u=>u.alive&&u.type!=='art'))return end(false,'All combat units lost.');
+ if(T>=LIMIT)return end(false,'Out of time.')}
+
+/* ---------- scripted radio ---------- */
+later(35,()=>{if(stats.cmds===0)sayOp('General, the units are waiting for your orders. Try: Echo, scout Oak Woods.')});
+later(170,()=>sayOp('Sir, intelligence reports enemy tanks moving in the northeast. They may try for North Bridge.'));
+later(310,()=>sayOp('Sir, enemy reinforcements may be coming from the east road.'));
+
+/* ---------- drawing ---------- */
+function drawMap(){
+ ctx.fillStyle='#e8e0c4';ctx.fillRect(0,0,W,H);
+ ctx.strokeStyle='#b9ad86';ctx.lineWidth=1;ctx.fillStyle='#8f845f';ctx.font='12px Menlo,monospace';
+ for(let i=0;i<=8;i++){ctx.beginPath();ctx.moveTo(i*CELL,0);ctx.lineTo(i*CELL,H);ctx.stroke();if(i<8)ctx.fillText('ABCDEFGH'[i],i*CELL+4,13)}
+ for(let j=0;j<=6;j++){ctx.beginPath();ctx.moveTo(0,j*CELL);ctx.lineTo(W,j*CELL);ctx.stroke();if(j<6)ctx.fillText(String(j+1),4,j*CELL+28)}
+ ctx.fillStyle='#d4cfa0';ctx.beginPath();ctx.ellipse(640,470,55,40,0,0,6.283);ctx.fill();
+ ctx.strokeStyle='#bdb27c';for(let k=-40;k<40;k+=9){ctx.beginPath();ctx.moveTo(600,470+k);ctx.lineTo(680,470+k);ctx.stroke()}
+ ctx.fillStyle='#c9c3b0';ctx.beginPath();ctx.ellipse(260,600,45,32,0,0,6.283);ctx.fill();
+ ctx.strokeStyle='#a8876a';ctx.lineWidth=4;ctx.setLineDash([]);for(const r of ROADS){ctx.beginPath();r.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.stroke()}
+ for(let k=4;k>=1;k--){ctx.strokeStyle='#9c7d4f';ctx.lineWidth=1.3;ctx.beginPath();ctx.ellipse(830,575,85*k/4,70*k/4,0,0,6.283);ctx.stroke()}
+ ctx.fillStyle='#7a6a45';ctx.font='bold 11px Menlo';ctx.fillText('203',818,579);
+ ctx.strokeStyle='#5b8fc7';ctx.lineWidth=22;ctx.beginPath();for(let y=0;y<=H;y+=6){const x=riverX(y);y?ctx.lineTo(x,y):ctx.moveTo(x,y)}ctx.stroke();
+ ctx.strokeStyle='#86b4e3';ctx.lineWidth=8;ctx.stroke();
+ for(const b of BR){ctx.fillStyle='#6d5a3d';ctx.fillRect(b.x-26,b.y-8,52,16);ctx.strokeStyle='#3c3020';ctx.lineWidth=2;ctx.strokeRect(b.x-26,b.y-8,52,16)}
+ for(const t of TREES){ctx.fillStyle='#6f9a55';ctx.beginPath();ctx.arc(t.x,t.y,t.s,0,6.283);ctx.fill();ctx.strokeStyle='#4f7a3a';ctx.lineWidth=1;ctx.stroke()}
+ for(const h of HOUSES){ctx.fillStyle='#b5654a';ctx.fillRect(h.x-h.w/2,h.y-h.h/2,h.w,h.h);ctx.strokeStyle='#5a2e20';ctx.strokeRect(h.x-h.w/2,h.y-h.h/2,h.w,h.h)}
+ ctx.fillStyle='#7a5a2b';ctx.fillRect(620,455,14,12);ctx.fillRect(648,462,10,9);
+ ctx.fillStyle='#3b4a7a';ctx.fillRect(66,330,4,32);ctx.beginPath();ctx.moveTo(70,330);ctx.lineTo(92,337);ctx.lineTo(70,344);ctx.fill();
+ ctx.font='bold 13px -apple-system,sans-serif';ctx.fillStyle='#3a3322';
+ const lab=(t,x,y)=>{ctx.fillStyle='#e8e0c4cc';const w=ctx.measureText(t).width;ctx.fillRect(x-w/2-3,y-12,w+6,16);ctx.fillStyle='#3a3322';ctx.fillText(t,x-w/2,y)};
+ lab('HQ',80,392);lab('Crossroads',300,385);lab('Pine Woods',240,240);lab('Quarry',260,645);lab('North Bridge',BR[0].x,150);lab('South Bridge',BR[1].x,595);
+ lab('Oak Woods',660,228);lab('Elm Village',770,392);lab('Mill Farm',640,525);lab('Hill 203',830,660)}
+function sym(x,y,type,friendly,alpha,dashed,label,sub){
+ ctx.save();ctx.globalAlpha=alpha;ctx.translate(x,y);ctx.lineWidth=2;ctx.strokeStyle='#111';ctx.setLineDash(dashed?[4,3]:[]);
+ if(friendly){ctx.fillStyle='#7fb2e6';ctx.fillRect(-16,-11,32,22);ctx.strokeRect(-16,-11,32,22)}
+ else{ctx.fillStyle='#e6736a';ctx.beginPath();ctx.moveTo(0,-16);ctx.lineTo(18,0);ctx.lineTo(0,16);ctx.lineTo(-18,0);ctx.closePath();ctx.fill();ctx.stroke()}
+ ctx.setLineDash([]);ctx.lineWidth=1.6;const w=friendly?16:9,h=friendly?11:7;
+ if(type==='inf'||type==='einf'){ctx.beginPath();ctx.moveTo(-w,-h);ctx.lineTo(w,h);ctx.moveTo(w,-h);ctx.lineTo(-w,h);ctx.stroke()}
+ else if(type==='arm'||type==='earm'){ctx.beginPath();ctx.ellipse(0,0,w*.65,h*.55,0,0,6.283);ctx.stroke()}
+ else if(type==='rec'){ctx.beginPath();ctx.moveTo(-w,h);ctx.lineTo(w,-h);ctx.stroke()}
+ else if(type==='art'){ctx.fillStyle='#111';ctx.beginPath();ctx.arc(0,0,4,0,6.283);ctx.fill()}
+ else if(type==='unknown'){ctx.fillStyle='#111';ctx.font='bold 13px sans-serif';ctx.fillText('?',-4,5)}
+ else{ctx.fillStyle='#111';ctx.font='bold 9px sans-serif';ctx.fillText(type==='mg'?'MG':'AT',-7,3)}
+ ctx.restore();ctx.save();ctx.globalAlpha=Math.max(alpha,.55);ctx.font='bold 11px -apple-system,sans-serif';ctx.fillStyle='#1d1a12';
+ if(label)ctx.fillText(label,x-ctx.measureText(label).width/2,y+(friendly?24:28));
+ if(sub){ctx.font='10px -apple-system,sans-serif';ctx.fillText(sub,x-ctx.measureText(sub).width/2,y+(friendly?35:39))}ctx.restore()}
+function ago(t){const s=Math.floor(T-t);return s<60?s+'s ago':Math.floor(s/60)+'m ago'}
+function draw(){
+ drawMap();
+ for(const o of OBJ){const s=objStatus(o);ctx.strokeStyle={ours:'#2b6cb0',enemy:'#c0392b',contested:'#8e44ad',empty:'#777'}[s];ctx.lineWidth=3;ctx.setLineDash([6,4]);ctx.beginPath();ctx.arc(o.x,o.y,78,0,6.283);ctx.stroke();ctx.setLineDash([]);
+  if(HOLD>0){ctx.strokeStyle='#2b6cb0';ctx.lineWidth=6;ctx.beginPath();ctx.arc(o.x,o.y,84,-1.57,-1.57+6.283*HOLD/60);ctx.stroke()}}
+ FX.craters=FX.craters.filter(c=>T-c.t<60);for(const c of FX.craters){ctx.fillStyle=`rgba(60,45,30,${.5*(1-(T-c.t)/60)})`;ctx.beginPath();ctx.arc(c.x,c.y,7,0,6.283);ctx.fill()}
+ FX.flashes=FX.flashes.filter(f=>T-f.t<.7);for(const f of FX.flashes){const k=(T-f.t)/.7;ctx.fillStyle=`rgba(255,${150+80*k|0},40,${1-k})`;ctx.beginPath();ctx.arc(f.x,f.y,10+22*k,0,6.283);ctx.fill()}
+ for(const m of ART.missions){ctx.strokeStyle='#c0392b';ctx.lineWidth=1.5;ctx.setLineDash([3,3]);ctx.beginPath();ctx.arc(m.x,m.y,55,0,6.283);ctx.stroke();ctx.setLineDash([])}
+ for(const e of E){
+  if(MODE==='training'&&e.alive&&e.seen){sym(e.x,e.y,e.type,false,1,false,'Enemy '+e.label)}
+  else if(e.known&&T-e.known.t<180){const a=Math.max(.25,1-(T-e.known.t)/180);sym(e.known.x,e.known.y,e.known.dead?e.type:'unknown',false,a,true,e.known.dead?'destroyed':'Enemy '+e.label+'?',ago(e.known.t));
+   if(e.known.dead){ctx.strokeStyle='#000';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(e.known.x-14,e.known.y-14);ctx.lineTo(e.known.x+14,e.known.y+14);ctx.moveTo(e.known.x+14,e.known.y-14);ctx.lineTo(e.known.x-14,e.known.y+14);ctx.stroke()}}}
+ for(const u of F){const live=MODE!=='radio';const px=live?u.x:u.known.x,py=live?u.y:u.known.y;
+  if((u.state==='move'||u.state==='attack'||u.state==='scout'||u.state==='retreat')&&u.goal){ctx.strokeStyle=u.state==='attack'?'#c0392b':'#2b6cb0';ctx.globalAlpha=.6;ctx.lineWidth=2;ctx.setLineDash([6,5]);ctx.beginPath();ctx.moveTo(px,py);
+   if(live)u.path.forEach(p=>ctx.lineTo(p.x,p.y));else ctx.lineTo(u.goal.x,u.goal.y);ctx.stroke();ctx.setLineDash([]);ctx.globalAlpha=1}
+  if(!u.alive&&live){sym(px,py,u.type,true,.35,false,u.call,'lost');continue}
+  sym(px,py,u.type,true,live?1:.85,!live,u.call,live?(T-u.firedT<2?'firing':''):ago(u.known.t));
+  if(live&&T-u.firedT<.15){ctx.fillStyle='#ffdb4d';ctx.beginPath();ctx.arc(u.x+18,u.y-12,3,0,6.283);ctx.fill()}}
+ if(MODE==='training')for(const e of E)if(e.alive&&e.seen&&T-e.firedT<.15){ctx.fillStyle='#ff5a2b';ctx.beginPath();ctx.arc(e.x-18,e.y-12,3,0,6.283);ctx.fill()}}
+
+/* ---------- UI ---------- */
+function ui(){
+ const left=Math.max(0,LIMIT-T);$('clock').textContent=Math.floor(left/60)+':'+String(Math.floor(left%60)).padStart(2,'0');
+ const st=OBJ.map(objStatus),nm={ours:'Ours',enemy:'Enemy',contested:'Contested',empty:'Empty'};
+ $('objs').textContent=`Village: ${nm[st[0]]} · Hill: ${nm[st[1]]}`;$('holdp').textContent=HOLD>0?`Hold ${Math.ceil(60-HOLD)}s`:'Hold: -';$('ammo').textContent='Dog ammo: '+ART.ammo;
+ $('roster').innerHTML=F.map(u=>{const live=MODE==='training';const hp=live?u.hp:u.known.hp;const stt=live?u.state:u.known.state;
+  return`<div class="u ${u.alive||!live?'':'dead'}"><b style="color:${u.spk.color}">${u.call}</b><div><div class="bar"><i style="width:${Math.max(0,hp)}%"></i></div><div class="ko"></div></div><span>${Math.max(0,Math.round(hp))}%</span></div>`}).join('');
+ [...$('roster').querySelectorAll('.u .ko')].forEach((el,i)=>{const u=F[i];el.textContent=(MODE==='training'?u.state:u.known.state)+' · '+u.lastMsg.replace(/^\w+ here\.\s*/,'').slice(0,70)})}
+let last=performance.now(),uiT=0;
+function frame(now){let dt=Math.min(.1,(now-last)/1000);last=now;if(started&&!paused&&!over){dt*=SPEED*(MODE==='training'?.8:1);const n=Math.ceil(dt/.05);for(let i=0;i<n&&!over;i++)tick(dt/n)}
+ draw();if(now-uiT>250){uiT=now;ui()}requestAnimationFrame(frame)}
+function end(win,why){if(over)return;over=true;try{rec&&rec.abort()}catch(e){}
+ sayOp(win?'Sir, the area is secure. Mission accomplished. Outstanding work, General.':'Sir... '+why+' Mission failed.');
+ const pr=stats.cmds?Math.round(stats.proper/stats.cmds*100):0,un=stats.cmds?Math.round(stats.understood/stats.cmds*100):0;
+ $('debriefBody').innerHTML=`<h2>${win?'MISSION ACCOMPLISHED':'MISSION FAILED'}</h2><p>${why}</p>
+ <table class="pb"><tr><td>Time used</td><td>${Math.floor(T/60)}m ${Math.floor(T%60)}s</td></tr><tr><td>Units lost</td><td>${stats.lost} / 4</td></tr><tr><td>Enemy destroyed</td><td>${stats.killed}</td></tr>
+ <tr><td>Commands</td><td>${stats.cmds} (understood ${un}%)</td></tr><tr><td>Radio procedure</td><td>${pr}% used "this is HQ ... over"</td></tr></table>
+ <h4>Your last radio calls</h4><div class="ko" id="phr"></div>
+ <h4>다음 단계</h4><div class="ko">${win?(MODE==='training'?'Standard 모드로 올려 보세요.':MODE==='standard'?'Radio General 모드에 도전하세요.':'완벽해요. 포격 횟수를 줄이거나 손실 0으로 도전해 보세요.'):'Phrasebook의 전략을 보고, Echo 정찰과 Dog 포격을 먼저 써 보세요.'}</div>
+ <p><button class="big" onclick="location.reload()">Play again</button></p>`;
+ $('phr').innerHTML=stats.phrases.slice(-8).map(p=>'<div>"'+p.replace(/</g,'&lt;')+'"</div>').join('')||'-';
+ setTimeout(()=>$('debrief').classList.remove('hidden'),2500)}
+
+/* ---------- phrasebook ---------- */
+const PB=[['Alpha, this is HQ. Move to Hill 203. Over.','이동'],['Bravo, attack Elm Village. Over.','공격 (적을 몰아내고 확보)'],['Echo, scout Oak Woods and report.','정찰 (조용히 이동, 본 것 보고)'],
+ ['Charlie, hold your position.','정지·방어'],['Dog, fire mission, Mill Farm. Over.','포격 (12초 뒤 착탄, 8발)'],['Dog, cease fire.','포격 중지'],['Alpha, fall back to HQ.','후퇴 (HQ에서 회복)'],
+ ['All units, report status. Over.','전 부대 상황 보고'],['Echo, what do you see?','정찰 결과 보고'],['Bravo, move 300 meters north.','상대 방향 이동'],['Charlie, move to grid F3.','격자 좌표 이동'],
+ ['Alpha and Bravo, attack Hill 203.','두 부대 동시 명령'],['Charlie, move to North Bridge and hold.','다리 지키기']];
+const pbHtml='<table class="pb">'+PB.map(r=>`<tr><td>${r[0]}</td><td class="ko">${r[1]}</td></tr>`).join('')+'</table>';
+$('pbBrief').innerHTML='<h4>PHRASEBOOK</h4>'+pbHtml;$('pbHelp').innerHTML=pbHtml;
+
+/* ---------- speech recognition ---------- */
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+if(location.protocol==='file:')$('srWarn').innerHTML='파일로 열면 Chrome이 마이크 허용을 계속 물어요. <a style="color:#d9c27a" href="https://shinki95.github.io/radio-command/">이 주소로 여세요</a> (한 번 허용하면 기억해요).';
+if(!SR)$('srWarn').textContent='이 브라우저는 음성 인식이 안 돼요. Chrome(맥) 또는 Safari(아이폰)로 열거나, 입력창에 타이핑하세요.';
+let rec=null,recActive=false,results=null,toggleMode=false,pttDown=0;
+function setPtt(on,txt){$('ptt').classList.toggle('on',on);$('ptt').textContent=txt||(on?'LISTENING... release to send':'HOLD TO TALK (Space)')}
+function startPTT(){if(!started||over)return;if(!SR){$('heard').textContent='Voice not supported here. Type your command below.';$('cmd').focus();return}
+ if(recActive)return;radio.hold=true;if('speechSynthesis'in window&&speechSynthesis.speaking)speechSynthesis.cancel();beep(1300,.06,.06);
+ rec=new SR();rec.lang='en-US';rec.continuous=true;rec.interimResults=true;rec.maxAlternatives=3;results=null;
+ rec.onresult=e=>{results=e.results;let t='';for(let k=0;k<e.results.length;k++)t+=e.results[k][0].transcript+' ';$('heard').textContent='Heard: '+t};
+ rec.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed')$('heard').textContent='마이크가 막혀 있어요. 주소창 옆 마이크 허용을 누르거나 타이핑하세요.';else if(e.error==='no-speech')$('heard').textContent='(nothing heard)'};
+ rec.onend=()=>{recActive=false;toggleMode=false;setPtt(false);radio.hold=false;beep(900,.06,.05);
+  let cands=[];if(results&&results.length){if(results.length===1)for(let a=0;a<results[0].length;a++)cands.push(results[0][a].transcript);else{let t='';for(let k=0;k<results.length;k++)t+=results[k][0].transcript+' ';cands.push(t)}}
+  const pick=cands.find(c=>{const p=parse(c);return p.units.length&&p.action})||cands[0];if(pick)handleCommand(pick);setTimeout(pump,400)};
+ try{rec.start();recActive=true;setPtt(true)}catch(err){radio.hold=false}}
+function stopPTT(){if(rec&&recActive){try{rec.stop()}catch(e){}}}
+const ptt=$('ptt');
+ptt.addEventListener('pointerdown',e=>{e.preventDefault();if(recActive&&toggleMode){stopPTT();return}pttDown=performance.now();startPTT();try{ptt.setPointerCapture(e.pointerId)}catch(_){}});
+ptt.addEventListener('pointerup',()=>{if(!recActive)return;if(performance.now()-pttDown<350&&!toggleMode){toggleMode=true;setPtt(true,'LISTENING... tap again to send')}else if(!toggleMode)stopPTT()});
+document.addEventListener('keydown',e=>{if(document.activeElement===$('cmd'))return;if(e.code==='Space'){e.preventDefault();if(!e.repeat)startPTT()}if(e.key==='p'||e.key==='P')togglePause()});
+document.addEventListener('keyup',e=>{if(e.code==='Space'&&document.activeElement!==$('cmd')){e.preventDefault();if(!toggleMode)stopPTT()}});
+$('cmd').addEventListener('keydown',e=>{if(e.key==='Enter'){handleCommand($('cmd').value);$('cmd').value=''}if(e.key==='Escape')$('cmd').blur()});
+$('sendBtn').onclick=()=>{handleCommand($('cmd').value);$('cmd').value=''};
+function togglePause(){if(!started||over)return;paused=!paused;$('pauseBtn').textContent=paused?'Resume (P)':'Pause (P)';if(paused&&'speechSynthesis'in window)speechSynthesis.pause();else if('speechSynthesis'in window)speechSynthesis.resume()}
+$('pauseBtn').onclick=togglePause;
+$('speedBtn').onclick=()=>{SPEED=SPEED===1?2:1;$('speedBtn').textContent='Speed '+SPEED+'x'};
+$('voiceBtn').onclick=()=>{voiceOn=!voiceOn;$('voiceBtn').textContent='Voices: '+(voiceOn?'ON':'OFF');if(!voiceOn&&'speechSynthesis'in window){radio.q=[];speechSynthesis.cancel()}};
+$('helpBtn').onclick=()=>{$('help').classList.remove('hidden');if(started&&!paused)togglePause()};
+$('closeHelp').onclick=()=>{$('help').classList.add('hidden');if(started&&paused)togglePause()};
+$('startBtn').onclick=()=>{MODE=document.querySelector('input[name=mode]:checked').value;$('modeLbl').textContent={training:'1. Training',standard:'2. Standard',radio:'3. Radio General'}[MODE];
+ initAudio();loadVoices();$('briefing').classList.add('hidden');started=true;paused=false;
+ sayOp('General, this is your radio operator. Elm Village and Hill 203 are held by the enemy. Take both and hold them. The river can only be crossed at the bridges. All units await your orders.')};
+window.__game={F,E,parse,handleCommand,get T(){return T},set T(v){T=v},tick,ART,OBJ,objStatus};
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
