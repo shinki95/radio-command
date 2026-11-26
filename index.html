@@ -61,6 +61,7 @@ table.pb td:first-child{color:#e9d9a0;font-family:ui-monospace,Menlo,monospace}
   <span class="pill" id="ammo">Dog ammo: 6</span>
   <span class="pill" id="modeLbl"></span>
   <span class="spacer"></span>
+  <button id="micBtn">Mic: Hands-free</button>
   <button id="voiceBtn">Voices: ON</button>
   <button id="speedBtn">Speed 1x</button>
   <button id="pauseBtn">Pause (P)</button>
@@ -75,7 +76,7 @@ table.pb td:first-child{color:#e9d9a0;font-family:ui-monospace,Menlo,monospace}
   </aside>
 </main>
 <footer>
-  <button id="ptt">HOLD TO TALK (Space)</button>
+  <button id="ptt">HANDS-FREE: just talk (or hold Space)</button>
   <input id="cmd" placeholder="Or type: Alpha, this is HQ. Move to Hill 203. Over." autocomplete="off">
   <button id="sendBtn">Send</button>
   <div id="heard"></div>
@@ -102,7 +103,7 @@ table.pb td:first-child{color:#e9d9a0;font-family:ui-monospace,Menlo,monospace}
    <label><input type="radio" name="mode" value="radio"><b>3. Radio General</b> - 아군도 마지막으로 보고한 위치만 보임. 진짜 무전 지휘. 자주 "report"를 시켜야 함.</label>
   </div>
   <h4>HOW TO TALK</h4>
-  <div class="ko">Space 키(또는 빨간 버튼)를 누른 채로 말하고 떼면 전송. 버튼을 짧게 탭하면 계속 듣다가 한 번 더 탭할 때 전송(폰용). 마이크가 안 되면 입력창에 쳐도 돼요. Chrome(맥)에서 가장 잘 돼요. 처음에 마이크 허용을 눌러 주세요.</div>
+  <div class="ko"><b>기본은 핸즈프리(보이스 모드)</b>: 버튼 없이 콜사인으로 시작해서 그냥 말하면 돼요. 예) "Alpha, move to Hill 203." 부대 대답이 끝난 뒤에 말하세요(무전기처럼 겹쳐 말하면 무시돼요). 이어폰을 쓰면 부대 목소리가 마이크로 다시 들어가지 않아 더 잘 돼요.<br>상단 <b>Mic</b> 버튼으로 Push-to-talk(Space를 누른 채 말하기)로 바꿀 수 있어요. 마이크 허용은 START 때 한 번만 물어요. 그래도 계속 물으면 주소창 자물쇠 아이콘 → 마이크 → 허용으로 바꿔 주세요. Chrome(맥)에서 가장 잘 돼요. 마이크가 안 되면 입력창에 쳐도 돼요.</div>
   <div id="pbBrief"></div>
   <p style="margin-top:18px"><button class="big" id="startBtn">START MISSION</button> <span id="srWarn" class="ko"></span></p>
  </div>
@@ -230,7 +231,7 @@ function sayOp(text){say(OP,text)}
 function pump(){if(radio.speaking||radio.hold||!radio.q.length||over&&!radio.q.length)return;const m=radio.q.shift();radio.speaking=true;squelch();
  const u=new SpeechSynthesisUtterance(m.text.replace(/\bHQ\b/g,'H.Q.'));const v=VOICES.length?VOICES[m.src.spk.vi%VOICES.length]:null;if(v){u.voice=v;u.lang=v.lang}else u.lang='en-US';
  u.pitch=m.src.spk.pitch;u.rate=m.src.spk.rate*(MODE==='training'?.95:1);
- let done=false;const fin=()=>{if(done)return;done=true;hissOff();squelch();radio.speaking=false;setTimeout(pump,300)};
+ let done=false;const fin=()=>{if(done)return;done=true;hissOff();squelch();radio.speaking=false;window.ttsEndT=performance.now();setTimeout(pump,300)};
  u.onend=fin;u.onerror=fin;setTimeout(fin,m.text.length*95+4000);
  setTimeout(()=>{if(done)return;hissOn();speechSynthesis.speak(u)},170)}
 function report(u,text){u.known={x:u.x,y:u.y,t:T,hp:u.hp,state:u.state};u.lastMsg=text;say(u,text)}
@@ -470,7 +471,7 @@ function ui(){
 let last=performance.now(),uiT=0;
 function frame(now){let dt=Math.min(.1,(now-last)/1000);last=now;if(started&&!paused&&!over){dt*=SPEED*(MODE==='training'?.8:1);const n=Math.ceil(dt/.05);for(let i=0;i<n&&!over;i++)tick(dt/n)}
  draw();if(now-uiT>250){uiT=now;ui()}requestAnimationFrame(frame)}
-function end(win,why){if(over)return;over=true;try{rec&&rec.abort()}catch(e){}
+function end(win,why){if(over)return;over=true;wantRec=false;try{rec&&rec.abort()}catch(e){}try{micStream&&micStream.getTracks().forEach(t=>t.stop())}catch(e){}
  sayOp(win?'Sir, the area is secure. Mission accomplished. Outstanding work, General.':'Sir... '+why+' Mission failed.');
  const pr=stats.cmds?Math.round(stats.proper/stats.cmds*100):0,un=stats.cmds?Math.round(stats.understood/stats.cmds*100):0;
  $('debriefBody').innerHTML=`<h2>${win?'MISSION ACCOMPLISHED':'MISSION FAILED'}</h2><p>${why}</p>
@@ -494,23 +495,49 @@ $('pbBrief').innerHTML='<h4>PHRASEBOOK</h4>'+pbHtml;$('pbHelp').innerHTML=pbHtml
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 if(location.protocol==='file:')$('srWarn').innerHTML='파일로 열면 Chrome이 마이크 허용을 계속 물어요. <a style="color:#d9c27a" href="https://shinki95.github.io/radio-command/">이 주소로 여세요</a> (한 번 허용하면 기억해요).';
 if(!SR)$('srWarn').textContent='이 브라우저는 음성 인식이 안 돼요. Chrome(맥) 또는 Safari(아이폰)로 열거나, 입력창에 타이핑하세요.';
-let rec=null,recActive=false,results=null,toggleMode=false,pttDown=0;
-function setPtt(on,txt){$('ptt').classList.toggle('on',on);$('ptt').textContent=txt||(on?'LISTENING... release to send':'HOLD TO TALK (Space)')}
+let rec=null,recOn=false,wantRec=false,HANDS=true,listening=false,stopping=false,toggleMode=false,pttDown=0,micStream=null,segStart=0,curRes=null,carry='',tainted=new Set(),doneIdx=new Set(),restarts=0,backoff=200;
+const ttsBusy=()=>radio.speaking||(performance.now()-(window.ttsEndT||0)<800);
+const idleLabel=()=>HANDS?'HANDS-FREE: just talk (or hold Space)':'HOLD TO TALK (Space)';
+function setPtt(on,txt){$('ptt').classList.toggle('on',on);$('ptt').textContent=txt||(on?'LISTENING... release to send':idleLabel())}
+function bestOf(cands){return cands.find(c=>{const p=parse(c);return p.units.length&&p.action})||cands.find(c=>parse(c).units.length)||cands[0]}
+function micInit(){if(!SR)return;wantRec=true;
+ const go=()=>startRec();
+ if(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia)navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}}).then(st=>{micStream=st;go()}).catch(()=>{$('heard').textContent='마이크가 막혀 있어요. 주소창 자물쇠 아이콘 → 마이크 허용, 또는 아래에 타이핑하세요.';go()});
+ else go()}
+function startRec(){if(!SR||recOn||!wantRec||over)return;
+ const r=new SR();rec=r;r.lang='en-US';r.continuous=true;r.interimResults=true;r.maxAlternatives=3;tainted=new Set();doneIdx=new Set();curRes=null;segStart=0;
+ r.onresult=e=>{if(r!==rec)return;curRes=e.results;backoff=200;
+  if(!listening)for(let k=e.resultIndex;k<e.results.length;k++)if(ttsBusy())tainted.add(k);
+  if(listening){let t=carry;for(let k=segStart;k<e.results.length;k++)t+=e.results[k][0].transcript+' ';$('heard').textContent='Heard: '+t;return}
+  if(!HANDS||!started||over||paused)return;
+  for(let k=e.resultIndex;k<e.results.length;k++){const res=e.results[k];if(tainted.has(k)||doneIdx.has(k))continue;
+   if(!res.isFinal){$('heard').textContent='Heard: '+res[0].transcript;radio.hold=true;clearTimeout(window.__holdT);window.__holdT=setTimeout(()=>{radio.hold=false;pump()},1800);continue}
+   doneIdx.add(k);clearTimeout(window.__holdT);radio.hold=false;setTimeout(pump,600);const cands=[];for(let a=0;a<res.length;a++)cands.push(res[a].transcript);
+   const pick=bestOf(cands);if(pick&&parse(pick).units.length){beep(900,.05,.04);handleCommand(pick)}else $('heard').textContent='Heard (no callsign, ignored): '+cands[0]}};
+ r.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){wantRec=false;$('heard').textContent='마이크가 막혀 있어요. 주소창 자물쇠 아이콘 → 마이크 허용, 또는 아래에 타이핑하세요.'}
+  else if(e.error==='network'||e.error==='audio-capture')backoff=Math.min(8000,backoff*2)};
+ r.onend=()=>{if(r!==rec)return;recOn=false;
+  if(listening&&curRes){for(let k=segStart;k<curRes.length;k++)carry+=curRes[k][0].transcript+' '}
+  if(wantRec&&!over&&restarts<1000){restarts++;setTimeout(startRec,backoff)}};
+ try{r.start();recOn=true}catch(err){recOn=false}}
 function startPTT(){if(!started||over)return;if(!SR){$('heard').textContent='Voice not supported here. Type your command below.';$('cmd').focus();return}
- if(recActive)return;radio.hold=true;if('speechSynthesis'in window&&speechSynthesis.speaking)speechSynthesis.cancel();beep(1300,.06,.06);
- rec=new SR();rec.lang='en-US';rec.continuous=true;rec.interimResults=true;rec.maxAlternatives=3;results=null;
- rec.onresult=e=>{results=e.results;let t='';for(let k=0;k<e.results.length;k++)t+=e.results[k][0].transcript+' ';$('heard').textContent='Heard: '+t};
- rec.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed')$('heard').textContent='마이크가 막혀 있어요. 주소창 옆 마이크 허용을 누르거나 타이핑하세요.';else if(e.error==='no-speech')$('heard').textContent='(nothing heard)'};
- rec.onend=()=>{recActive=false;toggleMode=false;setPtt(false);radio.hold=false;beep(900,.06,.05);
-  let cands=[];if(results&&results.length){if(results.length===1)for(let a=0;a<results[0].length;a++)cands.push(results[0][a].transcript);else{let t='';for(let k=0;k<results.length;k++)t+=results[k][0].transcript+' ';cands.push(t)}}
-  const pick=cands.find(c=>{const p=parse(c);return p.units.length&&p.action})||cands[0];if(pick)handleCommand(pick);setTimeout(pump,400)};
- try{rec.start();recActive=true;setPtt(true)}catch(err){radio.hold=false}}
-function stopPTT(){if(rec&&recActive){try{rec.stop()}catch(e){}}}
+ if(listening)return;if(!wantRec){wantRec=true}if(!recOn)startRec();
+ listening=true;stopping=false;carry='';segStart=curRes?curRes.length:0;radio.hold=true;
+ if('speechSynthesis'in window&&speechSynthesis.speaking)speechSynthesis.cancel();beep(1300,.06,.06);setPtt(true)}
+function stopPTT(){if(!listening||stopping)return;stopping=true;setPtt(true,'...');setTimeout(finishPTT,750)}
+function finishPTT(){if(!listening)return;listening=false;stopping=false;toggleMode=false;setPtt(false);radio.hold=false;beep(900,.06,.05);
+ const res=curRes;let cands=[];
+ if(res&&res.length>segStart){if(res.length-segStart===1&&!carry){for(let a=0;a<res[segStart].length;a++)cands.push(res[segStart][a].transcript)}
+  else{let t=carry;for(let k=segStart;k<res.length;k++)t+=res[k][0].transcript+' ';cands.push(t)}
+  for(let k=segStart;k<res.length;k++)doneIdx.add(k)}
+ else if(carry)cands.push(carry);
+ carry='';const pick=cands.length?bestOf(cands):null;if(pick)handleCommand(pick);else $('heard').textContent='(nothing heard)';setTimeout(pump,400)}
 const ptt=$('ptt');
-ptt.addEventListener('pointerdown',e=>{e.preventDefault();if(recActive&&toggleMode){stopPTT();return}pttDown=performance.now();startPTT();try{ptt.setPointerCapture(e.pointerId)}catch(_){}});
-ptt.addEventListener('pointerup',()=>{if(!recActive)return;if(performance.now()-pttDown<350&&!toggleMode){toggleMode=true;setPtt(true,'LISTENING... tap again to send')}else if(!toggleMode)stopPTT()});
+ptt.addEventListener('pointerdown',e=>{e.preventDefault();if(listening&&toggleMode){stopPTT();return}pttDown=performance.now();startPTT();try{ptt.setPointerCapture(e.pointerId)}catch(_){}});
+ptt.addEventListener('pointerup',()=>{if(!listening||stopping)return;if(performance.now()-pttDown<350&&!toggleMode){toggleMode=true;setPtt(true,'LISTENING... tap again to send')}else if(!toggleMode)stopPTT()});
 document.addEventListener('keydown',e=>{if(document.activeElement===$('cmd'))return;if(e.code==='Space'){e.preventDefault();if(!e.repeat)startPTT()}if(e.key==='p'||e.key==='P')togglePause()});
 document.addEventListener('keyup',e=>{if(e.code==='Space'&&document.activeElement!==$('cmd')){e.preventDefault();if(!toggleMode)stopPTT()}});
+$('micBtn').onclick=()=>{HANDS=!HANDS;$('micBtn').textContent='Mic: '+(HANDS?'Hands-free':'Push-to-talk');setPtt(false)};
 $('cmd').addEventListener('keydown',e=>{if(e.key==='Enter'){handleCommand($('cmd').value);$('cmd').value=''}if(e.key==='Escape')$('cmd').blur()});
 $('sendBtn').onclick=()=>{handleCommand($('cmd').value);$('cmd').value=''};
 function togglePause(){if(!started||over)return;paused=!paused;$('pauseBtn').textContent=paused?'Resume (P)':'Pause (P)';if(paused&&'speechSynthesis'in window)speechSynthesis.pause();else if('speechSynthesis'in window)speechSynthesis.resume()}
@@ -520,7 +547,7 @@ $('voiceBtn').onclick=()=>{voiceOn=!voiceOn;$('voiceBtn').textContent='Voices: '
 $('helpBtn').onclick=()=>{$('help').classList.remove('hidden');if(started&&!paused)togglePause()};
 $('closeHelp').onclick=()=>{$('help').classList.add('hidden');if(started&&paused)togglePause()};
 $('startBtn').onclick=()=>{MODE=document.querySelector('input[name=mode]:checked').value;$('modeLbl').textContent={training:'1. Training',standard:'2. Standard',radio:'3. Radio General'}[MODE];
- initAudio();loadVoices();$('briefing').classList.add('hidden');started=true;paused=false;
+ initAudio();loadVoices();micInit();setPtt(false);$('briefing').classList.add('hidden');started=true;paused=false;
  sayOp('General, this is your radio operator. Elm Village and Hill 203 are held by the enemy. Take both and hold them. The river can only be crossed at the bridges. All units await your orders.')};
 window.__game={F,E,parse,handleCommand,get T(){return T},set T(v){T=v},tick,ART,OBJ,objStatus};
 requestAnimationFrame(frame);
