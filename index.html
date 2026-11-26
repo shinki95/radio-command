@@ -49,6 +49,11 @@ table.pb td:first-child{color:#e9d9a0;font-family:ui-monospace,Menlo,monospace}
 .modes label{display:block;padding:8px 10px;margin:6px 0;border:1px solid #3d4433;border-radius:6px;cursor:pointer}
 .modes input{margin-right:8px}
 .big{font-size:17px;padding:12px 26px;background:#4d5f2c;border-color:#7d9a46;font-weight:700}
+#aiBtn.on{background:#2f4f6a;border-color:#5f8fb5}
+.aibox{border:1px solid #4a6a85;border-radius:8px;padding:10px 12px;margin-top:8px;background:#1f2a30}
+.aibox button{margin:6px 8px 0 0}
+.aibox select{font:inherit;background:#12150f;color:#e9e4d0;border:1px solid #4b5240;border-radius:6px;padding:5px}
+#aiStat{margin-top:6px;color:#9fc3df;font-size:13px}
 @media (max-width:900px){main{grid-template-columns:1fr}#log{height:200px}footer{grid-template-columns:1fr}#ptt{min-width:0}}
 </style>
 </head>
@@ -61,6 +66,7 @@ table.pb td:first-child{color:#e9d9a0;font-family:ui-monospace,Menlo,monospace}
   <span class="pill" id="ammo">Dog ammo: 6</span>
   <span class="pill" id="modeLbl"></span>
   <span class="spacer"></span>
+  <button id="aiBtn" title="On-device AI conversation">AI: off</button>
   <button id="micBtn">Mic: Hands-free</button>
   <button id="voiceBtn">Voices: ON</button>
   <button id="speedBtn">Speed 1x</button>
@@ -104,6 +110,10 @@ table.pb td:first-child{color:#e9d9a0;font-family:ui-monospace,Menlo,monospace}
   </div>
   <h4>HOW TO TALK</h4>
   <div class="ko"><b>기본은 핸즈프리(보이스 모드)</b>: 버튼 없이 콜사인으로 시작해서 그냥 말하면 돼요. 예) "Alpha, move to Hill 203." 부대 대답이 끝난 뒤에 말하세요(무전기처럼 겹쳐 말하면 무시돼요). 이어폰을 쓰면 부대 목소리가 마이크로 다시 들어가지 않아 더 잘 돼요.<br>상단 <b>Mic</b> 버튼으로 Push-to-talk(Space를 누른 채 말하기)로 바꿀 수 있어요. 마이크 허용은 START 때 한 번만 물어요. 그래도 계속 물으면 주소창 자물쇠 아이콘 → 마이크 → 허용으로 바꿔 주세요. Chrome(맥)에서 가장 잘 돼요. 마이크가 안 되면 입력창에 쳐도 돼요.</div>
+  <h4>AI CONVERSATION (선택, API 없음·무료)</h4>
+  <div class="aibox"><div class="ko">AI를 켜면 정해진 명령 말고도 자유롭게 말할 수 있어요. 부대와 무전병(Operator)이 상황을 보고 대답하고, 되묻고, 조언해요. AI는 이 컴퓨터 안에서만 돌아요(서버·API 키 없음). 예) "Echo, is the north bridge clear?" · "Operator, what do you recommend?" · "Alpha, how are your men holding up?" · "Charlie, can you guys push into that village?" 콜사인 대신 "Operator"나 "Sergeant"로 부르면 무전병이 조언해요. 정해진 명령(move, attack...)은 AI 없이 바로 처리해서 빨라요.</div>
+  <div><button id="aiChromeBtn">Chrome 내장 AI 켜기 (Gemini Nano)</button><button id="aiWebBtn">WebLLM 켜기</button><select id="aiModel"><option value="Qwen2.5-1.5B-Instruct-q4f16_1-MLC">Qwen 1.5B (빠름, 첫 다운로드 약 1GB)</option><option value="Qwen2.5-3B-Instruct-q4f16_1-MLC">Qwen 3B (더 똑똑, 약 2GB)</option></select></div>
+  <div id="aiStat">AI 확인 중...</div></div>
   <div id="pbBrief"></div>
   <p style="margin-top:18px"><button class="big" id="startBtn">START MISSION</button> <span id="srWarn" class="ko"></span></p>
  </div>
@@ -290,6 +300,8 @@ function coach(p,raw){
 function handleCommand(raw){
  raw=(raw||'').trim();if(!raw||!started||over)return;
  const p=parse(raw);logLine('YOU',raw,'#9ecbff','me');stats.cmds++;coach(p,raw);
+ if(wantsAI(p,raw)){aiHandle(raw,p);return}
+ if(p.units.length&&isQuestion(p)&&['attack','move','scout','fire'].includes(p.action))p.action='report';
  if(!p.units.length){later(1.2,()=>sayOp('Station calling, say again your callsign, over.'));return}
  p.units.forEach((id,i)=>later(1+i*.4+Math.random()*.8,()=>execute(byId(id),p)))}
 const ACK=['Roger','Copy','Wilco','Understood'];const ack=()=>ACK[Math.floor(Math.random()*ACK.length)];
@@ -328,6 +340,127 @@ function execute(u,p){
    const verb={move:'moving to',attack:'attacking',scout:'scouting'}[scoutA];
    report(u,`${u.call} here. ${ack()}, ${verb} ${tName}.`);return}
   default:report(u,`${u.call} here, send your traffic, over.`)}}
+
+
+/* ---------- on-device AI (no API: Chrome built-in Gemini Nano or WebLLM) ---------- */
+const AI={kind:null,ready:false,on:true,loading:false,talk:null,json:null,chain:Promise.resolve(),chromeAvail:'unavailable',calls:0,fails:0,lastMs:0};
+const LM_OPTS={expectedInputs:[{type:'text',languages:['en']}],expectedOutputs:[{type:'text',languages:['en']}]};
+const AI_ACTS=['move','attack','scout','hold','retreat','fire','none'];
+const ORDER_SCHEMA={type:'object',properties:{action:{type:'string',enum:AI_ACTS},place:{type:'string',enum:[...Object.keys(LOC),'none']}},required:['action','place']};
+const SYS_TALK=`You are one voice on a WW2 army field radio in a strategy game. Stay in character as the station named in the message.
+Answer the General in at most 2 short sentences of plain spoken English, then say "Over."
+Use only the FACTS given. If the facts do not answer the question, say you cannot see that from your position or do not know, and offer to check or scout.
+Never invent enemy units, places, numbers or events. No lists, no markdown, no quotes.`;
+const SYS_ORDER=`You turn a General's radio message into a game order. Output JSON with "action" (move, attack, scout, hold, retreat, fire, or none if it is not an order) and "place" (one place key, or none).
+Place keys: ${Object.keys(LOC).map(k=>k+' = '+LOC[k].name).join('; ')}.`;
+const DOCTRINE='Good tactics in this battle: scout with Echo before attacking; let Dog shell a target before the infantry go in, but never near our own troops; infantry is best in the village and woods; tanks are strong in the open but weak against anti-tank guns in woods; enemy tanks may counterattack from the north after about 3 minutes, so watch North Bridge and HQ; units under 35% strength should fall back to HQ to recover.';
+function aiStatus(t,err){const el=$('aiStat');if(el){el.textContent=t;el.style.color=err?'#ff9f8a':'#9fc3df'}
+ const b=$('aiBtn');b.classList.toggle('on',AI.ready&&AI.on);b.textContent=AI.ready?('AI: '+(AI.on?'ON':'off')+' ('+(AI.kind==='chrome'?'Chrome':'WebLLM')+')'):AI.loading?'AI: loading...':'AI: off'}
+async function aiCheck(){let a='unavailable';try{if('LanguageModel'in window)a=await LanguageModel.availability(LM_OPTS)}catch(e){}AI.chromeAvail=a;
+ const gpu=!!navigator.gpu;
+ $('aiChromeBtn').disabled=a==='unavailable';$('aiWebBtn').disabled=!gpu;
+ const c={available:'Chrome 내장 AI 준비됨 (START 누르면 자동으로 켜져요).',downloadable:'Chrome 내장 AI 사용 가능, 첫 사용 때 모델을 내려받아요.',downloading:'Chrome이 내장 AI를 내려받는 중이에요.',unavailable:'이 컴퓨터/브라우저에선 Chrome 내장 AI가 안 돼요.'}[a]||a;
+ aiStatus(c+' '+(gpu?(a==='unavailable'?'대신 WebLLM을 켜세요.':'WebLLM도 쓸 수 있어요.'):'WebGPU가 없어 WebLLM도 안 돼요. 정해진 명령만 쓸 수 있어요.'),a==='unavailable'&&!gpu)}
+async function aiStart(kind){if(AI.loading||(AI.ready&&AI.kind===kind))return;AI.loading=true;AI.ready=false;aiStatus('AI 켜는 중...');
+ try{
+  if(kind==='chrome'){
+   const mon=m=>m.addEventListener('downloadprogress',e=>aiStatus('Chrome AI 내려받는 중 '+Math.round(e.loaded*100)+'%'));
+   const bT=await LanguageModel.create({...LM_OPTS,initialPrompts:[{role:'system',content:SYS_TALK}],monitor:mon});
+   const bO=await LanguageModel.create({...LM_OPTS,initialPrompts:[{role:'system',content:SYS_ORDER}]});
+   const run=async(b,u,o)=>{const s=await b.clone();try{return await s.prompt(u,o)}finally{try{s.destroy()}catch(e){}}};
+   AI.talk=u=>run(bT,u);AI.json=u=>run(bO,u,{responseConstraint:ORDER_SCHEMA})}
+  else{
+   if(!navigator.gpu)throw new Error('WebGPU 없음');
+   const model=$('aiModel').value;
+   const webllm=await import('https://esm.run/@mlc-ai/web-llm@0.2.89');
+   const eng=await webllm.CreateMLCEngine(model,{initProgressCallback:r=>aiStatus('WebLLM: '+r.text)});
+   AI.engine=eng;
+   AI.talk=async u=>(await eng.chat.completions.create({messages:[{role:'system',content:SYS_TALK},{role:'user',content:u}],temperature:.5,max_tokens:90})).choices[0].message.content;
+   AI.json=async u=>(await eng.chat.completions.create({messages:[{role:'system',content:SYS_ORDER+'\nOutput JSON only.'},{role:'user',content:u}],temperature:0,max_tokens:40,response_format:{type:'json_object',schema:JSON.stringify(ORDER_SCHEMA)}})).choices[0].message.content}
+  AI.kind=kind;AI.ready=true;AI.on=true;AI.loading=false;
+  aiStatus((kind==='chrome'?'Chrome 내장 AI':'WebLLM')+' 켜짐. 자유롭게 말해 보세요.');
+  if(started&&!over)sayOp('Sir, the radio net is fully manned. You can talk to us freely.');
+ }catch(e){AI.loading=false;AI.ready=false;console.warn('AI start failed',e);aiStatus('AI를 못 켰어요: '+(e&&e.message||e),true)}}
+const ST={idle:'standing by, no orders',hold:'holding position',move:'moving to',attack:'attacking',scout:'scouting',retreat:'falling back to'};
+const pct=u=>Math.max(10,Math.round(u.hp/10)*10);
+function unitFacts(u){
+ const seen=E.filter(e=>e.alive&&e.active&&canSee(u,e));seen.forEach(e=>{e.reportedT=T;e.known={x:e.x,y:e.y,t:T}});
+ const places=Object.keys(LOC).filter(k=>Math.hypot(LOC[k].x-u.x,LOC[k].y-u.y)<=u.sight*.9).map(k=>{const l=LOC[k];const en=seen.filter(e=>Math.hypot(e.x-l.x,e.y-l.y)<110);return`${l.name} (${en.length?'enemy there: '+en.map(e=>e.label).join(', '):'no enemy seen there'})`});
+ const far=Object.keys(LOC).filter(k=>Math.hypot(LOC[k].x-u.x,LOC[k].y-u.y)>u.sight*.9).map(k=>LOC[k].name);
+ return[`You are ${u.call}, ${u.name} (${u.label}).`,
+  `Your position: ${posDesc(u.x,u.y)}.`,
+  `What you are doing: ${ST[u.state]}${u.goalName&&!['idle','hold'].includes(u.state)?' '+u.goalName:''}.`,
+  `Your strength: about ${pct(u)} percent${u.broken?', badly shaken, you must reorganize at HQ before attacking':''}${T-u.firedT<3?'. You are in a firefight right now':''}.`,
+  `Enemy you can see now: ${seen.length?seen.slice(0,3).map(e=>`${e.label} ${posDesc(e.x,e.y)}`).join('; '):'none'}.`,
+  `Places you can see from here: ${places.length?places.join('; '):'none of the named places'}.`,
+  `Places too far for you to see: ${far.join(', ')}.`].join('\n')}
+function dogFacts(){return`You are Dog, the artillery battery at HQ. You cannot move. You have ${ART.ammo} fire missions left${ART.missions.length?', a mission is firing now':', guns ready'}. You can reach any place on the map. You cannot see the enemy yourself; you fire where HQ tells you.`}
+function nearestLoc(pt){let bk=null,bd=1e9;for(const k in LOC){const d=Math.hypot(LOC[k].x-pt.x,LOC[k].y-pt.y);if(d<bd){bd=d;bk=k}}return bk}
+function advice(){const tips=[],R=MODE==='radio';const hpOf=u=>R?u.known.hp:u.hp;
+ const alive=F.filter(u=>u.alive&&u.type!=='art');const kn=E.filter(e=>e.alive&&e.known&&T-e.known.t<300);const echo=byId('echo');
+ const weak=alive.filter(u=>hpOf(u)<40&&u.state!=='retreat');if(weak.length)tips.push(`${weak.map(u=>u.call).join(' and ')} should fall back to HQ to recover.`);
+ if(!kn.length)tips.push(echo.alive?'We have no enemy reports yet. Send Echo to scout Oak Woods or Elm Village before we attack.':'We have no eyes forward. Ask the infantry for a report before attacking.');
+ const tgt=kn.find(e=>OBJ.some(o=>dist(e.known,o)<130))||kn[0];
+ if(tgt&&ART.ammo>0){const k=nearestLoc(tgt.known);const ours=F.some(u=>u.alive&&u.type!=='art'&&dist(u,LOC[k])<130);
+  tips.push(ours?`Our troops are close to ${LOC[k].name}, so do not call artillery there.`:`Have Dog fire a mission on ${LOC[k].name}, then send Alpha and Bravo in.`)}
+ const st=OBJ.map(objStatus);if(st[0]==='ours'&&st[1]!=='ours')tips.push('We hold Elm Village. Now take Hill 203 and keep both.');if(st[1]==='ours'&&st[0]!=='ours')tips.push('We hold Hill 203. Now take Elm Village and keep both.');
+ if(T>140&&T<330&&!F.some(u=>u.alive&&u.type!=='art'&&dist(u,LOC.nb)<130))tips.push('Enemy tanks may come from the north soon. Consider Charlie holding North Bridge.');
+ const idle=alive.filter(u=>u.state==='idle');if(idle.length>=2&&kn.length)tips.push(`${idle.map(u=>u.call).join(', ')} have no orders.`);
+ return tips.slice(0,3)}
+function hqFacts(){const left=Math.max(0,LIMIT-T),L=[];
+ L.push(`You are the General's radio operator at HQ, a calm sergeant who gives short practical advice.`);
+ L.push(`Mission: take Elm Village and Hill 203 and hold both together for 60 seconds. The river can only be crossed at North Bridge and South Bridge. Time left: ${Math.floor(left/60)} minutes ${Math.floor(left%60)} seconds.`);
+ L.push(`Objectives now: Elm Village is ${objStatus(OBJ[0])}, Hill 203 is ${objStatus(OBJ[1])}.`);
+ F.forEach(u=>{const k=MODE==='radio'?u.known:{x:u.x,y:u.y,hp:u.hp,state:u.state,t:T};
+  if(!u.alive&&MODE!=='radio'){L.push(`${u.call}: destroyed.`);return}
+  if(u.type==='art'){L.push(`Dog (artillery): ${ART.ammo} fire missions left.`);return}
+  L.push(`${u.call} (${u.label}): last known ${posDesc(k.x,k.y)}, ${ST[k.state]||k.state}, strength about ${Math.max(10,Math.round(k.hp/10)*10)} percent${MODE==='radio'?' ('+ago(k.t)+')':''}.`)});
+ const kn=E.filter(e=>e.alive&&e.known&&T-e.known.t<300);
+ L.push('Enemy reported so far: '+(kn.length?kn.map(e=>`${e.label} ${posDesc(e.known.x,e.known.y)} (${ago(e.known.t)})`).join('; '):'none yet, we have not scouted')+'.');
+ L.push('Your advice right now (use this when asked what to do): '+(advice().join(' ')||'Keep pressure on both objectives.'));L.push(DOCTRINE);return L.join('\n')}
+const QWORD=/^ ?(?:(?:alpha|bravo|charlie|echo|dog|all units|operator|sergeant|hq|and|hey|ok|okay|so|uh|um|guys)\b ?)*(is|are|was|were|can|could|should|would|will|do|does|did|have|has|had|what|whats|what s|where|wheres|where s|why|how|hows|how s|when|which|who|any|anything|tell me|i need|i want|we need|good|nice|well done|great job|thanks|thank you|hello|hi|i think|maybe|don t|dont)\b/;
+const POLITE=/\b(can|could|would|will) (you|ya)\b/;
+function isQuestion(p){if(!QWORD.test(p.s))return false;
+ if(POLITE.test(p.s)&&p.action&&p.action!=='report'&&(p.loc||p.rel||p.anyBridge||['hold','retreat','cease'].includes(p.action)))return false;return true}
+function aiAddressed(raw){return AI.ready&&AI.on&&/\b(operator|sergeant|radioman)\b/.test(norm(raw))}
+function wantsAI(p,raw){if(!AI.ready||!AI.on)return false;if(!p.units.length)return true;if(!p.action)return true;
+ if(p.action==='report'&&!/\b(is|are|can|should|would|why|how many)\b/.test(p.s))return false;return isQuestion(p)}
+function radioStyle(p,raw){if(!p.units.length)return'';const who=p.units.length===4?'All units':p.units.length?p.units.map(id=>byId(id).call).join(' and '):'HQ operator';
+ let b=raw.replace(/\b(this is (hq|h\.?q\.?|headquarters|command|base|general))\b/ig,'').replace(/\bover\b\.?/ig,'').replace(/\b(hey|uh|um|guys)\b,?/ig,'');
+ b=b.trim().replace(/^((alpha|alfa|bravo|charlie|echo|dog|all units|operator|sergeant|and)\b[\s,.:]*)+/i,'');
+ b=b.replace(/^[\s,.:;!-]+|[\s,]+$/g,'').replace(/\s+,/g,',').replace(/\s{2,}/g,' ');
+ if(!b)return'';b=b[0].toUpperCase()+b.slice(1);if(!/[.?!]$/.test(b))b+=isQuestion(p)?'?':'.';return`${who}, this is HQ. ${b} Over.`}
+function aiCoach(raw,understood,style){const b=$('coachBody');b.innerHTML=`<div>You said: <i></i></div><div>Understood (AI): <b></b></div>`+(style?`<div class="model">Radio style: "<span></span>"</div>`:'');
+ b.querySelector('i').textContent=raw;b.querySelector('b').textContent=understood;if(style)b.querySelector('span').textContent=style}
+function cleanReply(t,call){t=String(t||'').replace(/[*#`"]/g,'').replace(/\s+/g,' ').trim();
+ t=t.replace(new RegExp('^('+call+'|HQ|Operator|Sergeant)( here)?[,.:!]\\s*','i'),'').replace(/^(General|Sir)[,.]?\s*/i,m=>m);
+ const sent=t.match(/[^.!?]+[.!?]+/g)||[t];let out=sent.filter(s=>!/^\s*over\.?\s*$/i.test(s)).slice(0,2).join(' ').trim();
+ if(!out)return'';if(!/[.!?]$/.test(out))out+='.';return out+' Over.'}
+const withTimeout=(pr,ms)=>Promise.race([pr,new Promise((_,r)=>setTimeout(()=>r(new Error('timeout')),ms))]);
+function aiHandle(raw,p){$('heard').textContent='AI thinking...';squelch();
+ const q=isQuestion(p)||!p.units.length;
+ AI.chain=AI.chain.then(async()=>{const t0=performance.now();AI.calls++;
+  try{
+   if(!q){const txt=await withTimeout(AI.json(`THE GENERAL SAYS: "${raw}"`),20000);window.__lastAI={raw,txt};
+    let o=null;try{const a=txt.indexOf('{'),b=txt.lastIndexOf('}');o=JSON.parse(txt.slice(a,b+1))}catch(e){}
+    if(o&&AI_ACTS.includes(o.action)&&o.action!=='none'){const loc=p.loc||LOC[o.place]||null;
+     const qq={...p,action:o.action,loc,locName:p.loc?p.locName:(loc?loc.name:''),anyBridge:!loc&&p.anyBridge};
+     AI.lastMs=Math.round(performance.now()-t0);aiCoach(raw,`${p.units.map(id=>byId(id).call).join(' + ').toUpperCase()} → ${o.action.toUpperCase()} ${qq.locName}`,'');coach(qq,raw);
+     p.units.forEach((id,i)=>later(.3+i*.4+Math.random()*.5,()=>execute(byId(id),qq)));return}}
+   let who=p.units.length?p.units.slice(0,2):['hq'];if(p.units.length===4)who=['hq'];
+   aiCoach(raw,'(talk) '+who.map(x=>x.toUpperCase()).join(' + '),radioStyle(p,raw));
+   for(const id of who){const u=byId(id);
+    if(u&&!u.alive){later(.5,()=>sayOp(`No response from ${u.call}, sir.`));continue}
+    const facts=id==='hq'?hqFacts():u.type==='art'?dogFacts():unitFacts(u);
+    const txt=await withTimeout(AI.talk(`FACTS:\n${facts}\n\nTHE GENERAL SAYS TO YOU: "${raw}"\n\nYour radio reply as ${u?u.call:'the HQ operator'}:`),25000);
+    window.__lastAI={raw,txt};const r=cleanReply(txt,u?u.call:'HQ');if(!r)throw new Error('empty');
+    if(u)report(u,`${u.call} here. ${r}`);else sayOp(r)}
+   AI.lastMs=Math.round(performance.now()-t0)}
+  catch(e){console.warn('AI error',e);AI.fails++;window.__lastAI={raw,err:String(e)};
+   if(p.units.length&&p.action)p.units.forEach((id,i)=>later(.3+i*.4,()=>execute(byId(id),p)));
+   else if(p.units.length)p.units.forEach(id=>report(byId(id),`${byId(id).call} here. Say again your last, over.`));
+   else sayOp('Station calling, say again, over.')}
+  finally{if($('heard').textContent==='AI thinking...')$('heard').textContent=''}}).catch(e=>console.warn(e))}
 
 /* ---------- simulation ---------- */
 function canSee(a,b){let r=a.sight;if(COVER[terrain(b.x,b.y)]<1)r*=.65;r*=b.stealth||1;if(T-b.firedT<2)r*=1.6;return Math.hypot(a.x-b.x,a.y-b.y)<=r}
@@ -513,7 +646,7 @@ function startRec(){if(!SR||recOn||!wantRec||over)return;
   for(let k=e.resultIndex;k<e.results.length;k++){const res=e.results[k];if(tainted.has(k)||doneIdx.has(k))continue;
    if(!res.isFinal){$('heard').textContent='Heard: '+res[0].transcript;radio.hold=true;clearTimeout(window.__holdT);window.__holdT=setTimeout(()=>{radio.hold=false;pump()},1800);continue}
    doneIdx.add(k);clearTimeout(window.__holdT);radio.hold=false;setTimeout(pump,600);const cands=[];for(let a=0;a<res.length;a++)cands.push(res[a].transcript);
-   const pick=bestOf(cands);if(pick&&parse(pick).units.length){beep(900,.05,.04);handleCommand(pick)}else $('heard').textContent='Heard (no callsign, ignored): '+cands[0]}};
+   const pick=bestOf(cands);if(pick&&(parse(pick).units.length||aiAddressed(pick))){beep(900,.05,.04);handleCommand(pick)}else $('heard').textContent='Heard (no callsign, ignored): '+cands[0]}};
  r.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){wantRec=false;$('heard').textContent='마이크가 막혀 있어요. 주소창 자물쇠 아이콘 → 마이크 허용, 또는 아래에 타이핑하세요.'}
   else if(e.error==='network'||e.error==='audio-capture')backoff=Math.min(8000,backoff*2)};
  r.onend=()=>{if(r!==rec)return;recOn=false;
@@ -547,9 +680,13 @@ $('voiceBtn').onclick=()=>{voiceOn=!voiceOn;$('voiceBtn').textContent='Voices: '
 $('helpBtn').onclick=()=>{$('help').classList.remove('hidden');if(started&&!paused)togglePause()};
 $('closeHelp').onclick=()=>{$('help').classList.add('hidden');if(started&&paused)togglePause()};
 $('startBtn').onclick=()=>{MODE=document.querySelector('input[name=mode]:checked').value;$('modeLbl').textContent={training:'1. Training',standard:'2. Standard',radio:'3. Radio General'}[MODE];
- initAudio();loadVoices();micInit();setPtt(false);$('briefing').classList.add('hidden');started=true;paused=false;
+ initAudio();loadVoices();micInit();if(!AI.ready&&!AI.loading&&AI.chromeAvail==='available')aiStart('chrome');setPtt(false);$('briefing').classList.add('hidden');started=true;paused=false;
  sayOp('General, this is your radio operator. Elm Village and Hill 203 are held by the enemy. Take both and hold them. The river can only be crossed at the bridges. All units await your orders.')};
-window.__game={F,E,parse,handleCommand,get T(){return T},set T(v){T=v},tick,ART,OBJ,objStatus};
+$('aiChromeBtn').onclick=()=>aiStart('chrome');$('aiWebBtn').onclick=()=>aiStart('webllm');
+$('aiBtn').onclick=()=>{if(AI.ready){AI.on=!AI.on;aiStatus(AI.on?'AI 켜짐.':'AI 꺼짐. 정해진 명령만 받아요.');return}
+ if(AI.loading)return;if(AI.chromeAvail!=='unavailable')aiStart('chrome');else if(navigator.gpu)aiStart('webllm');else aiStatus('이 브라우저에선 AI를 못 켜요.',true)};
+aiCheck();
+window.__game={AI,unitFacts,hqFacts,radioStyle,isQuestion,F,E,parse,handleCommand,get T(){return T},set T(v){T=v},tick,ART,OBJ,objStatus};
 requestAnimationFrame(frame);
 </script>
 </body>
